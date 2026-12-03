@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": { "layer0": "dimparallel_factory:item/biomass_capsule_empty" },
+  "overrides": [
+    { "predicate": { "dimparallel_factory:filled": 1 }, "model": "dimparallel_factory:item/biomass_capsule_filled" }
+  ]
+}

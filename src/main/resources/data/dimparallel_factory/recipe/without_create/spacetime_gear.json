@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "neoforge:conditions": [
+    { "type": "neoforge:not", "value": { "type": "neoforge:mod_loaded", "modid": "create" } }
+  ],
+  "category": "equipment",
+  "pattern": ["XXX", "XOX", "YAY"],
+  "key": {
+    "X": { "item": "minecraft:copper_ingot" },
+    "O": { "item": "minecraft:ender_pearl" },
+    "Y": { "item": "minecraft:netherite_ingot" },
+    "A": { "item": "minecraft:comparator" }
+  },
+  "result": { "id": "dimparallel_factory:spacetime_gear", "count": 1 }
+}

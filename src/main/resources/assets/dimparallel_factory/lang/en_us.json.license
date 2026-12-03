@@ -1,0 +1,8 @@
+SPDX-License-Identifier: GPL-3.0-only
+
+The English permission descriptions adapted from Enclosure in en_us.json
+(dimparallel_factory.permission.*) carry the following upstream notice:
+Copyright (c) 2022-2024, zly2006 & contributors
+Source: https://github.com/disymayufei/Enclosure/tree/1541dac
+Upstream file: src/main/resources/assets/enclosure/lang/en_us.json
+See LICENSING.md for the license of Parallel Factory Dimension (dimparallel_factory).

@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "neoforge:conditions": [{ "type": "neoforge:mod_loaded", "modid": "create" }],
+  "category": "equipment",
+  "pattern": ["GBB", "BQB", "BBG"],
+  "key": {
+    "G": { "item": "minecraft:glass_pane" },
+    "B": { "item": "create:brass_sheet" },
+    "Q": { "item": "create:polished_rose_quartz" }
+  },
+  "result": { "id": "dimparallel_factory:biomass_capsule", "count": 1 }
+}

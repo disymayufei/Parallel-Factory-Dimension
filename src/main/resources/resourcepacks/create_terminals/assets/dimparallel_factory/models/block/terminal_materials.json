@@ -1,0 +1,11 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "casing": "create:block/brass_casing",
+    "brass": "create:block/brass_block",
+    "gearbox": "create:block/gearbox",
+    "quartz": "create:block/rose_quartz_lamp",
+    "lit_quartz": "create:block/rose_quartz_lamp_powered",
+    "belt": "create:block/belt"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "create"
+    }
+  ],
+  "category": "redstone",
+  "pattern": [
+    " Q ",
+    "BCB",
+    " F "
+  ],
+  "key": {
+    "Q": {
+      "item": "create:rose_quartz"
+    },
+    "B": {
+      "item": "create:brass_sheet"
+    },
+    "C": {
+      "item": "create:brass_casing"
+    },
+    "F": {
+      "item": "create:electron_tube"
+    }
+  },
+  "result": {
+    "id": "dimparallel_factory:sending_terminal",
+    "count": 1
+  }
+}

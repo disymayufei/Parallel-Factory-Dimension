@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:paletted_permutations",
+      "textures": ["dimparallel_factory:item/spacetime_gear"],
+      "palette_key": "dimparallel_factory:palette/spacetime_gear",
+      "permutations": { "creative": "dimparallel_factory:palette/creative_spacetime_gear" }
+    }
+  ]
+}

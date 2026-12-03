@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "dimparallel_factory:sending_terminal",
+    "dimparallel_factory:receiving_terminal"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:not", "value": { "type": "neoforge:mod_loaded", "modid": "create" } }
+  ],
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_copper_ingot": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "minecraft:copper_ingot" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "dimparallel_factory:without_create/biomass_capsule" }
+    }
+  },
+  "requirements": [["has_copper_ingot", "has_the_recipe"]],
+  "rewards": { "recipes": ["dimparallel_factory:without_create/biomass_capsule"] }
+}

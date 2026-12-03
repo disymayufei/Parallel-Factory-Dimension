@@ -1,0 +1,16 @@
+{
+  "neoforge:conditions": [{ "type": "neoforge:mod_loaded", "modid": "create" }],
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_brass_sheet": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": { "items": [{ "items": "create:brass_sheet" }] }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": { "recipe": "dimparallel_factory:spacetime_gear" }
+    }
+  },
+  "requirements": [["has_brass_sheet", "has_the_recipe"]],
+  "rewards": { "recipes": ["dimparallel_factory:spacetime_gear"] }
+}

@@ -1,0 +1,44 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "minecraft:book"
+    },
+    {
+      "item": "minecraft:iron_nugget"
+    }
+  ],
+  "result": {
+    "id": "minecraft:written_book",
+    "count": 1,
+    "components": {
+      "minecraft:written_book_content": {
+        "title": "工厂维度使用手册",
+        "author": "工厂控制台",
+        "resolved": true,
+        "pages": [
+          "{\"text\":\"\",\"extra\":[{\"text\":\"目录\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"第一次进厂\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}},{\"text\":\"时空齿轮与往返\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"3\"}},{\"text\":\"邀请与权限\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"5\"}},{\"text\":\"强加载与负载\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"7\"}},{\"text\":\"矿脉选址\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"10\"}},{\"text\":\"发送终端\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"14\"}},{\"text\":\"接收终端\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"15\"}},{\"text\":\"绑定与运输\\n\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"16\"}},{\"text\":\"生物质胶囊\",\"underlined\":true,\"color\":\"dark_blue\",\"clickEvent\":{\"action\":\"change_page\",\"value\":\"18\"}}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"第一次进厂\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"你的工厂占地 256 × 256 格。\\n\\n主手拿时空齿轮：左键打开控制台，右键往返工厂。\\n\\n单人存档请先在模组设置里开启单人世界功能，再重新进入存档。\"}]}",
+          "{\"text\":\"\",\"insertion\":\"dimparallel_factory:guide/spacetime_gear\",\"extra\":[{\"text\":\"时空齿轮\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"合成后，手持齿轮对着空气按右键，选择自己的工厂。蓄力时把齿轮留在手上。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"记住常去的工厂\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"左键打开「概况」，展开工厂，点「设为传送地」。以后在工厂外右键齿轮，就能直接前往。\\n\\n在工厂里右键齿轮，会返回进厂前的位置。下次进厂时优先回到上次离开的地方。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"邀请朋友\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"打开「管理 → 邀请其他玩家」，选中朋友，勾选要邀请的工厂。\\n\\n朋友打开控制台，点击名字左侧的红色 ⓘ 接受邀请。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"分配权限\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"在「权限」里选择工厂，设置朋友可以执行的操作。多人需要相同权限时，可以创建权限组，再把玩家加入组里。\\n\\n要让朋友代管工厂，打开「管理 → 设置管理员」。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"设置强加载\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"在「管理 → 区块规划」打开地图。每格是一个区块，金色表示已设置强加载。\\n\\n双击：切换一格。\\n左键拖动：批量添加。\\n右键拖动：批量取消。\\n\\n检查机器、动力源和出货端所在的区块。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"查看工厂负载\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"在「概况」展开工厂，可查看强加载区块数和每次计算耗时。压力条在 30 ms/tick 时满格。\\n\\n正常最多设 40 格；预警或警告时 20 格，半速 10 格，低速 5 格。超额时保留已选区块，并暂停新增。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"停机与卸载\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"过热停机时，会撤除通过区块规划设置的所有强加载，停机期间无法新增。\\n\\n工厂里没有玩家时，也可以在「概况」点「卸载」，让整座工厂停止运行。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"矿脉选址\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"服务器启用 Create Ore Excavation 后，可在区块地图右上切到「矿脉规划」。\\n\\n选择区块和矿脉，再点「确认选址」。每座工厂有 10 点，每处矿脉占一个区块。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"矿脉点数\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"1 点　煤、地下水源\\n2 点　铁、铜、锌、紧实凝灰岩\\n3 点　红石、青金石、金\\n4 点　绿宝石\\n6 点　钻石\\n8 点　硬化钻石\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"矿脉选择与重置\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"请注意，如果服务器删除了一些矿脉，你可能在实际选取时选不到上述表格中的某些矿脉，想知道服务器删除了什么矿脉，你或许需要问一下服务器管理员。\\n\\n例如，一处钻石、一处铁和一处锌正好用完 10 点。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"重置矿点\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"未开采的矿点可以立即重置并退回点数。\\n\\n挖过的矿点从首次成功开采起算，满 7 天即可重置。期间继续开采不会推迟重置时间。\"}]}",
+          "{\"text\":\"\",\"insertion\":\"dimparallel_factory:guide/sending_terminal\",\"extra\":[{\"text\":\"发送终端\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"放在生产线末端。面向你的一侧是接口。把机械动力漏斗贴在正面，设为向终端输入。\"}]}",
+          "{\"text\":\"\",\"insertion\":\"dimparallel_factory:guide/receiving_terminal\",\"extra\":[{\"text\":\"接收终端\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"放在目的地仓库旁。把机械动力漏斗贴在正面，设为从终端输出，再接上传送带。\"}]}",
+          "{\"text\":\"\",\"insertion\":\"dimparallel_factory:guide/dimensional_entanglement_chain\",\"extra\":[{\"text\":\"维度纠缠链\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"拿同一条链分别右键两个终端。两端中恰好一端要在你自己的工厂维度里。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"检查货运线路\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"货物从发送端流向接收端。要把主世界原料送进工厂，就把发送端放在主世界。\\n\\n空手右键终端可查看状态。线路一次运一组物品或一个包裹。上一批未取完或对端离线时，发送端暂停收货。\"}]}",
+          "{\"text\":\"\",\"insertion\":\"dimparallel_factory:guide/biomass_capsule\",\"extra\":[{\"text\":\"生物质胶囊\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"用空胶囊右键牛、蜜蜂、村民等生物来收容。悬停查看内容，例如「已收容：村民（滚木）」。\"}]}",
+          "{\"text\":\"\",\"extra\":[{\"text\":\"释放生物\",\"bold\":true,\"color\":\"dark_red\"},{\"text\":\"\\n\\n\"},{\"text\":\"只能在工厂维度释放。进入有实体交互权限的工厂，拿着胶囊右键地面，给生物留出足够空间。\\n\\n释放成功后胶囊可重复使用。地点不合适或权限不足时，生物仍留在胶囊里。\"}]}"
+        ]
+      }
+    }
+  }
+}

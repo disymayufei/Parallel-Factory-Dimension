@@ -1,0 +1,7 @@
+{
+  "parent": "dimparallel_factory:block/receiving_terminal",
+  "textures": {
+    "lamp": "#lit_quartz",
+    "roller": "dimparallel_factory:block/terminal_rollers"
+  }
+}

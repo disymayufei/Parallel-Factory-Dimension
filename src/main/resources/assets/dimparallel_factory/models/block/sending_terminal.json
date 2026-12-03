@@ -1,0 +1,373 @@
+{
+  "parent": "dimparallel_factory:block/terminal_materials",
+  "textures": {
+    "particle": "#casing",
+    "lamp": "#quartz",
+    "roller": "#belt"
+  },
+  "elements": [
+    {
+      "name": "Brass casing",
+      "from": [
+        0,
+        0,
+        0
+      ],
+      "to": [
+        16,
+        11,
+        16
+      ],
+      "faces": {
+        "up": {
+          "texture": "#casing"
+        },
+        "down": {
+          "texture": "#casing"
+        },
+        "north": {
+          "texture": "#casing"
+        },
+        "south": {
+          "texture": "#casing"
+        },
+        "west": {
+          "texture": "#casing"
+        },
+        "east": {
+          "texture": "#casing"
+        }
+      }
+    },
+    {
+      "name": "Work surface",
+      "from": [
+        0,
+        11,
+        0
+      ],
+      "to": [
+        16,
+        12,
+        16
+      ],
+      "faces": {
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        },
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "name": "Funnel port",
+      "from": [
+        4,
+        3,
+        -0.1
+      ],
+      "to": [
+        12,
+        8,
+        0.1
+      ],
+      "faces": {
+        "up": {
+          "texture": "#gearbox"
+        },
+        "down": {
+          "texture": "#gearbox"
+        },
+        "north": {
+          "texture": "#gearbox"
+        },
+        "south": {
+          "texture": "#gearbox"
+        },
+        "west": {
+          "texture": "#gearbox"
+        },
+        "east": {
+          "texture": "#gearbox"
+        }
+      }
+    },
+    {
+      "name": "Left indicator",
+      "from": [
+        -0.04,
+        4,
+        5
+      ],
+      "to": [
+        0.25,
+        7,
+        11
+      ],
+      "faces": {
+        "up": {
+          "texture": "#lamp"
+        },
+        "down": {
+          "texture": "#lamp"
+        },
+        "north": {
+          "texture": "#lamp"
+        },
+        "south": {
+          "texture": "#lamp"
+        },
+        "west": {
+          "texture": "#lamp"
+        },
+        "east": {
+          "texture": "#lamp"
+        }
+      }
+    },
+    {
+      "name": "Right indicator",
+      "from": [
+        15.75,
+        4,
+        5
+      ],
+      "to": [
+        16.04,
+        7,
+        11
+      ],
+      "faces": {
+        "up": {
+          "texture": "#lamp"
+        },
+        "down": {
+          "texture": "#lamp"
+        },
+        "north": {
+          "texture": "#lamp"
+        },
+        "south": {
+          "texture": "#lamp"
+        },
+        "west": {
+          "texture": "#lamp"
+        },
+        "east": {
+          "texture": "#lamp"
+        }
+      }
+    },
+    {
+      "name": "Arch pillar",
+      "from": [
+        1,
+        12,
+        11
+      ],
+      "to": [
+        3.8,
+        16,
+        15
+      ],
+      "faces": {
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        },
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "name": "Arch pillar",
+      "from": [
+        12.2,
+        12,
+        11
+      ],
+      "to": [
+        15,
+        16,
+        15
+      ],
+      "faces": {
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        },
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "name": "Scan head",
+      "from": [
+        1,
+        15,
+        11
+      ],
+      "to": [
+        15,
+        16,
+        15
+      ],
+      "faces": {
+        "up": {
+          "texture": "#brass"
+        },
+        "down": {
+          "texture": "#brass"
+        },
+        "north": {
+          "texture": "#brass"
+        },
+        "south": {
+          "texture": "#brass"
+        },
+        "west": {
+          "texture": "#brass"
+        },
+        "east": {
+          "texture": "#brass"
+        }
+      }
+    },
+    {
+      "name": "Lens",
+      "from": [
+        3.9,
+        14.45,
+        11.1
+      ],
+      "to": [
+        12.1,
+        15,
+        14.8
+      ],
+      "faces": {
+        "up": {
+          "texture": "#lamp"
+        },
+        "down": {
+          "texture": "#lamp"
+        },
+        "north": {
+          "texture": "#lamp"
+        },
+        "south": {
+          "texture": "#lamp"
+        },
+        "west": {
+          "texture": "#lamp"
+        },
+        "east": {
+          "texture": "#lamp"
+        }
+      }
+    },
+    {
+      "name": "Intake roller",
+      "from": [
+        2,
+        12,
+        2
+      ],
+      "to": [
+        7.5,
+        13,
+        10
+      ],
+      "faces": {
+        "up": {
+          "texture": "#roller"
+        },
+        "down": {
+          "texture": "#roller"
+        },
+        "north": {
+          "texture": "#roller"
+        },
+        "south": {
+          "texture": "#roller"
+        },
+        "west": {
+          "texture": "#roller"
+        },
+        "east": {
+          "texture": "#roller"
+        }
+      }
+    },
+    {
+      "name": "Intake roller",
+      "from": [
+        8.5,
+        12,
+        2
+      ],
+      "to": [
+        14,
+        13,
+        10
+      ],
+      "faces": {
+        "up": {
+          "texture": "#roller"
+        },
+        "down": {
+          "texture": "#roller"
+        },
+        "north": {
+          "texture": "#roller"
+        },
+        "south": {
+          "texture": "#roller"
+        },
+        "west": {
+          "texture": "#roller"
+        },
+        "east": {
+          "texture": "#roller"
+        }
+      }
+    }
+  ]
+}

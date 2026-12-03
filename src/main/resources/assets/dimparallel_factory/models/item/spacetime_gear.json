@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "dimparallel_factory:item/spacetime_gear"
+  }
+}

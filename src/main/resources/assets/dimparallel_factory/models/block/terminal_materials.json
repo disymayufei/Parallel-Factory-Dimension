@@ -1,0 +1,11 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "casing": "minecraft:block/stripped_dark_oak_log",
+    "brass": "minecraft:block/cut_copper",
+    "gearbox": "minecraft:block/polished_deepslate",
+    "quartz": "minecraft:block/purpur_block",
+    "lit_quartz": "minecraft:block/amethyst_block",
+    "belt": "minecraft:block/gray_concrete"
+  }
+}

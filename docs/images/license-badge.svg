@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="72" viewBox="0 0 800 36" role="img" aria-labelledby="label">
+  <title id="label">License: GPL-3.0-only</title>
+  <g transform="translate(341 4)">
+    <rect width="118" height="28" rx="4" fill="#555"/>
+    <path d="M60 0h54q4 0 4 4v20q0 4-4 4H60z" fill="#007ec6"/>
+    <g font-family="Verdana, sans-serif" font-size="14" fill="white" text-anchor="middle">
+      <text x="30" y="19">License</text>
+      <text x="89" y="19">GPLv3</text>
+    </g>
+  </g>
+</svg>

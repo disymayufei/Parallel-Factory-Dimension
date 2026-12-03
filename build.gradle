@@ -1,0 +1,51 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+version = '1.7.0-neoforge.39'
+group = 'cn.disy920.dimparallel_factory'
+base { archivesName = project.name }
+java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
+neoForge {
+    version = '21.1.209'
+    runs {
+        server { server(); programArgument '--nogui' }
+    }
+    mods { dimparallel_factory { sourceSet sourceSets.main } }
+}
+repositories {
+    maven {
+        url = 'https://maven.createmod.net'
+        content { includeGroup 'net.createmod.ponder' }
+        metadataSources { artifact() }
+    }
+    mavenCentral()
+}
+sourceSets.main.java.srcDirs = ['src/main/java', 'src/common/java', 'src/v1_21a/java']
+sourceSets.main.resources.srcDirs = ['src/main/resources', 'src/v1_21a/resources']
+sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
+sourceSets.test.runtimeClasspath += sourceSets.main.runtimeClasspath
+dependencies {
+    compileOnly 'net.createmod.ponder:Ponder-Common-1.21.1:1.0.69@jar'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test {
+    useJUnitPlatform()
+    inputs.files(fileTree('src') { include '**/*.java' })
+        .withPropertyName('javaSourcesForStyleCheck')
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+// 二进制包与源码包分别包含分发所需的文件。
+[tasks.named('jar'), tasks.named('sourcesJar')].each { archive ->
+    archive.configure {
+        from('LICENSE') { into 'META-INF'; rename { 'GPL-3.0.txt' } }
+        from('LICENSING.md') { into 'META-INF' }
+    }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }
+
+
+
+
+
