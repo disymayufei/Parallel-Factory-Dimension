@@ -4,7 +4,7 @@ import java.util.Objects;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 
-/** 使用所属 RandomSequences 的锁，串行访问共享的具名随机序列。 */
+/** 使用指定的锁串行访问同一个随机序列。 */
 public final class SynchronizedRandomSource implements RandomSource {
     private final RandomSource delegate;
     private final Object lock;

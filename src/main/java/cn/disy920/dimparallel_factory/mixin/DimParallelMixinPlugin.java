@@ -13,14 +13,13 @@ package cn.disy920.dimparallel_factory.mixin;
 
 import java.util.List;
 import java.util.Set;
+import net.neoforged.fml.loading.LoadingModList;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 import org.jetbrains.annotations.Nullable;
 
-/**
- * Mixin 配置插件，为后续按条件启用 Mixin 提供入口。
- * <p>目前 {@code dimparallel_factory.mixins.json} 中的所有 Mixin 均会启用。仅含核心功能的构建不内置 Lithium，无需跳过其对 {@code ServerChunkCache.getChunk} 的冲突 {@code @Overwrite}，因此 {@link #shouldApplyMixin} 始终返回 true。
- */
+/** 按运行环境应用 Sable 的客户端动画和 Rapier 物理兼容补丁。 */
 public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 	@Override
 	public void onLoad(final String mixinPackage) {
@@ -33,6 +32,9 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(final String targetClassName, final String mixinClassName) {
+		if (mixinClassName.equals("cn.disy920.dimparallel_factory.mixin.SableAnimationRandomMixin")) {
+			return LoadingModList.get().getModFileById("sable") != null;
+		}
 		return true;
 	}
 
@@ -61,5 +63,19 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 		final String mixinClassName,
 		final IMixinInfo mixinInfo
 	) {
+		if (!mixinClassName.equals("cn.disy920.dimparallel_factory.mixin.SableRapierStepMixin")
+			|| !targetClassName.equals("dev.ryanhcode.sable.physics.impl.rapier.Rapier3D")) {
+			return;
+		}
+		int required = Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE;
+		for (var method : targetClass.methods) {
+			if (method.name.equals("step") && method.desc.equals("(JD)V") && (method.access & required) == required) {
+				// JNI 方法没有 Java 方法体。由 JVM 在调用原生实现前获取 Rapier3D 的类锁。
+				method.access |= Opcodes.ACC_SYNCHRONIZED;
+				return;
+			}
+		}
+		org.slf4j.LoggerFactory.getLogger("dimparallel_factory").warn(
+			"Sable Rapier3D has no static native step(long, double); the Rapier step lock was not applied.");
 	}
 }
