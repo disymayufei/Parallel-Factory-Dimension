@@ -13,6 +13,9 @@ package cn.disy920.dimparallel_factory;
 
 import cn.disy920.dimparallel_factory.config.DimParallelConfig;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.CreateLogisticsRoutes;
+import net.minecraft.server.level.ServerLevel;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkPins;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
@@ -150,6 +153,13 @@ public final class DimParallelMod {
             FactoryRuntime.activate(event.getServer());
         } catch (IOException e) {
             throw new IllegalStateException("Cannot safely restore factory dimensions", e);
+        }
+    }
+
+    @SubscribeEvent
+    public void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel level) {
+            CreateLogisticsRoutes.LOADED.unload(level);
         }
     }
 

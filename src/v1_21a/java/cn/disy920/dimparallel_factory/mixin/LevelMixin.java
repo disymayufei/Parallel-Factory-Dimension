@@ -12,6 +12,9 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.WorkerChunkReads;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import cn.disy920.dimparallel_factory.factory.travel.FactoryPortals;
 
 import net.minecraft.core.BlockPos;
@@ -30,6 +33,24 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(Level.class)
 public abstract class LevelMixin {
+    @WrapOperation(method = "getBlockState", require = 0, at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/level/Level;getChunk(II)Lnet/minecraft/world/level/chunk/LevelChunk;"))
+    private LevelChunk dimparallel_factory$readBlockChunk(Level level, int x, int z, Operation<LevelChunk> original) {
+        if (!DimensionTickCoordinator.isParallelThread()) {
+            return original.call(level, x, z);
+        }
+        return WorkerChunkReads.read(level, x, z, () -> original.call(level, x, z));
+    }
+
+    @WrapOperation(method = "getFluidState", require = 0, at = @At(value = "INVOKE",
+        target = "Lnet/minecraft/world/level/Level;getChunkAt(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/chunk/LevelChunk;"))
+    private LevelChunk dimparallel_factory$readFluidChunk(Level level, BlockPos pos, Operation<LevelChunk> original) {
+        if (!DimensionTickCoordinator.isParallelThread()) {
+            return original.call(level, pos);
+        }
+        return WorkerChunkReads.read(level, pos.getX() >> 4, pos.getZ() >> 4, () -> original.call(level, pos));
+    }
+
     @Inject(method = "setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;II)Z",
         at = @At("HEAD"), cancellable = true)
     private void dimparallel_factory$preventFactoryPortalBlock(BlockPos pos, net.minecraft.world.level.block.state.BlockState state,
@@ -43,12 +64,18 @@ public abstract class LevelMixin {
 	@Inject(method = "getBlockEntity", at = @At("HEAD"), cancellable = true)
 	private void dimparallel_factory$resolveBlockEntityOnWorker(final BlockPos pos, final CallbackInfoReturnable<BlockEntity> cir) {
 		if (!DimensionTickCoordinator.isParallelThread()
-			|| !DimensionTickCoordinator.isEnabled()
-			|| DimensionTickCoordinator.getCurrentDimension() != (Object) this) {
+			|| !DimensionTickCoordinator.isEnabled()) {
 			return;
 		}
 
 		Level self = (Level) (Object) this;
+		if (DimensionTickCoordinator.getCurrentDimension() != self) {
+			if (DimensionTickCoordinator.hasLogisticsAccess(self) && self.isInWorldBounds(pos)) {
+				var chunk = self.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+				cir.setReturnValue(chunk == null ? null : chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK));
+			}
+			return;
+		}
 		if (!self.isInWorldBounds(pos)) {
 			cir.setReturnValue(null);
 			return;

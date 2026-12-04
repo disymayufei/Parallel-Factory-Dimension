@@ -14,9 +14,10 @@ package cn.disy920.dimparallel_factory.core;
 import cn.disy920.dimparallel_factory.config.DimParallelConfig;
 import com.mojang.logging.LogUtils;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -26,14 +27,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.minecraft.CrashReport;
 import net.minecraft.ReportedException;
-import net.minecraft.core.Holder;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.biome.Biome;
-import net.minecraft.world.level.biome.Biomes;
-import net.minecraft.world.level.chunk.EmptyLevelChunk;
 import net.minecraft.world.level.chunk.LevelChunk;
 import org.slf4j.Logger;
 import org.jetbrains.annotations.Nullable;
@@ -45,6 +40,7 @@ public final class DimensionTickCoordinator {
 
 	private static final ThreadLocal<Boolean> PARALLEL_WORKER = ThreadLocal.withInitial(() -> Boolean.FALSE);
 	private static final ThreadLocal<ServerLevel> CURRENT_DIMENSION = new ThreadLocal<>();
+	private static final ThreadLocal<Set<ServerLevel>> LOGISTICS_SOURCES = new ThreadLocal<>();
 	private static final AtomicReference<ExecutorService> POOL = new AtomicReference<>();
 	private static final ConcurrentHashMap<ServerLevel, ConcurrentLinkedQueue<Runnable>> HANDOFF_QUEUES = new ConcurrentHashMap<>();
 	private static final ConcurrentLinkedQueue<Runnable> PORTAL_QUEUE = new ConcurrentLinkedQueue<>();
@@ -58,6 +54,11 @@ public final class DimensionTickCoordinator {
 
 	public static @Nullable ServerLevel getCurrentDimension() {
 		return CURRENT_DIMENSION.get();
+	}
+
+	public static boolean hasLogisticsAccess(Level target) {
+		var sources = LOGISTICS_SOURCES.get();
+		return sources != null && sources.contains(target);
 	}
 
 	public static boolean isEnabled() {
@@ -85,6 +86,7 @@ public final class DimensionTickCoordinator {
 			pool.shutdown();
 		}
 		HANDOFF_QUEUES.clear();
+		CreateLogisticsRoutes.LOADED.clear();
 		PORTAL_QUEUE.clear();
 		CURRENT_DIMENSION.remove();
 		PARALLEL_WORKER.remove();
@@ -166,57 +168,69 @@ public final class DimensionTickCoordinator {
 		int count = levels.size();
 		long[] elapsed = new long[count];
 		long[] queued = new long[count];
-		if (count == 0 || !isEnabled()) {
-			for (int i = 0; i < count; i++) {
-				ServerLevel level = levels.get(i);
-				CURRENT_DIMENSION.set(level);
-				long start = System.nanoTime();
-				try {
-					tickLevel(level, haveTime);
-				} finally {
-					elapsed[i] = System.nanoTime() - start;
-					CURRENT_DIMENSION.remove();
-				}
+		var mainThreadDimensions = DimParallelConfig.mainThreadDimensions;
+		boolean parallel = isEnabled();
+		int workerCount = 0;
+		for (int i = 0; i < count; i++) {
+			ServerLevel level = levels.get(i);
+			if (parallel && !mainThreadDimensions.contains(level.dimension().location())) {
+				workerCount++;
+				continue;
 			}
+			// 先完成需要跨维度读取或写入的维度，再启动其他维度，保证远端库存此时无人并发修改。
+			CURRENT_DIMENSION.set(level);
+			long start = System.nanoTime();
+			try {
+				tickLevel(level, haveTime);
+			} finally {
+				elapsed[i] = System.nanoTime() - start;
+				CURRENT_DIMENSION.remove();
+			}
+		}
+		if (workerCount == 0) {
 			return new TickTimes(elapsed, queued);
 		}
 
-		ExecutorService pool = getPool();
-		CountDownLatch latch = new CountDownLatch(count);
-		AtomicReference<Throwable> failure = new AtomicReference<>();
+		var schedule = new DimensionWorkSchedule<ServerLevel>(getPool());
+		var remoteSources = CreateLogisticsRoutes.LOADED.remoteSources();
 
 		for (int i = 0; i < count; i++) {
 			final int index = i;
 			final ServerLevel level = levels.get(i);
+			if (mainThreadDimensions.contains(level.dimension().location())) {
+				continue;
+			}
 			final long submitted = System.nanoTime();
-			pool.execute(() -> {
+			var sources = remoteSources.getOrDefault(level, Set.of());
+			schedule.submit(level, sources, () -> {
 				long start = System.nanoTime();
 				queued[index] = Math.max(0, start - submitted);
 				PARALLEL_WORKER.set(Boolean.TRUE);
 				CURRENT_DIMENSION.set(level);
+				LOGISTICS_SOURCES.set(sources);
 				try {
 					tickLevel(level, haveTime);
 				} catch (Throwable t) {
 					CrashReport report = CrashReport.forThrowable(t, "Exception ticking world");
 					level.fillReportDetails(report);
-					failure.compareAndSet(null, new ReportedException(report));
+					throw new ReportedException(report);
 				} finally {
 					elapsed[index] = System.nanoTime() - start;
+					WorkerChunkReads.finishTick();
+					LOGISTICS_SOURCES.remove();
 					CURRENT_DIMENSION.remove();
 					PARALLEL_WORKER.set(Boolean.FALSE);
-					latch.countDown();
 				}
 			});
 		}
 
-		await(latch);
-
-		Throwable t = failure.get();
-		if (t instanceof ReportedException re) {
-			throw re;
-		}
-		if (t != null) {
-			throw new ReportedException(CrashReport.forThrowable(t, "Exception ticking world in parallel"));
+		try {
+			schedule.await();
+		} catch (CompletionException e) {
+			if (e.getCause() instanceof ReportedException report) {
+				throw report;
+			}
+			throw e;
 		}
 		return new TickTimes(elapsed, queued);
 	}
@@ -228,8 +242,7 @@ public final class DimensionTickCoordinator {
 	}
 
 	public static LevelChunk emptyChunkFor(final Level level, final int x, final int z) {
-		Holder<Biome> placeholder = level.registryAccess().registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS);
-		return new EmptyLevelChunk(level, new ChunkPos(x, z), placeholder);
+		return WorkerChunkReads.empty(level, x, z);
 	}
 
 	private static ExecutorService getPool() {
@@ -259,20 +272,6 @@ public final class DimensionTickCoordinator {
 		return POOL.get();
 	}
 
-	private static void await(final CountDownLatch latch) {
-		boolean interrupted = false;
-		// 等待期间即使收到中断也要等到工作线程结束。若主线程提前开始保存或关闭世界，工作线程可能还在修改同一维度。
-		while (latch.getCount() > 0) {
-			try {
-				latch.await();
-			} catch (InterruptedException e) {
-				interrupted = true;
-			}
-		}
-		if (interrupted) {
-			Thread.currentThread().interrupt();
-		}
-	}
 }
 
 

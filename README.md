@@ -44,6 +44,8 @@
 
 ## 机械动力（Create）兼容
 
+管理员仍可用 `config/dimparallel_factory.properties` 的 `mainThreadDimensions` 固定指定维度在主线程运行，多个 ID 用英文逗号分隔。这个选项默认留空。以前为物流手动填过 ID 的服务器，可以移除对应 ID 再重启，让这些维度使用工作线程。沿用旧配置文件的服务器请编辑 `config/dimparallel.properties`。
+
 ### 本Mod在原版环境可用，但在安装机械动力 Mod后，将解锁更好的体验：
 
 - **配方与外观**：时空齿轮和货运终端的合成用到了黄铜板、玫瑰石英等 Create 材料。终端也沿用黄铜机壳、玫瑰石英灯和传送带的材质，能与现有生产线融为一体。

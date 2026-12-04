@@ -1,0 +1,82 @@
+package cn.disy920.dimparallel_factory.core;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.server.level.ServerLevel;
+import org.jetbrains.annotations.Nullable;
+
+/** 已加载的 Create 物流端点。两个维度的工作线程可能同时报告网络变更。 */
+public final class CreateLogisticsRoutes<L> {
+    public static final CreateLogisticsRoutes<ServerLevel> LOADED = new CreateLogisticsRoutes<>();
+    private record Endpoint<L>(L level, UUID network, boolean supplier) {}
+    private final Map<Object, Endpoint<L>> endpoints = new IdentityHashMap<>();
+    private Map<L, Set<L>> remoteSources = Map.of();
+    private boolean changed;
+
+    public synchronized void update(Object token, L level, @Nullable UUID network, boolean supplier) {
+        if (network == null) {
+            remove(token);
+            return;
+        }
+        var previous = endpoints.get(token);
+        if (previous != null && previous.level().equals(level) && previous.network().equals(network)
+            && previous.supplier() == supplier) {
+            return;
+        }
+        endpoints.put(token, new Endpoint<>(level, network, supplier));
+        changed = true;
+    }
+
+    public synchronized void remove(Object token) {
+        if (endpoints.remove(token) != null) {
+            changed = true;
+        }
+    }
+
+    public synchronized void unload(L level) {
+        if (endpoints.values().removeIf(endpoint -> endpoint.level().equals(level))) {
+            changed = true;
+        }
+    }
+
+    public synchronized void clear() {
+        endpoints.clear();
+        remoteSources = Map.of();
+        changed = false;
+    }
+
+    /** 同一刻只使用一份快照，避免中途改频使维度被重复调度或漏掉。 */
+    public synchronized Map<L, Set<L>> remoteSources() {
+        if (!changed) {
+            return remoteSources;
+        }
+        Map<UUID, Set<L>> suppliers = new HashMap<>();
+        for (var endpoint : endpoints.values()) {
+            if (endpoint.supplier()) {
+                suppliers.computeIfAbsent(endpoint.network(), id -> new HashSet<>()).add(endpoint.level());
+            }
+        }
+        Map<L, Set<L>> result = new HashMap<>();
+        for (var endpoint : endpoints.values()) {
+            if (endpoint.supplier()) {
+                continue;
+            }
+            var sources = suppliers.get(endpoint.network());
+            if (sources != null) {
+                for (L source : sources) {
+                    if (!endpoint.level().equals(source)) {
+                        result.computeIfAbsent(endpoint.level(), level -> new HashSet<>()).add(source);
+                    }
+                }
+            }
+        }
+        result.replaceAll((reader, sources) -> Set.copyOf(sources));
+        remoteSources = Map.copyOf(result);
+        changed = false;
+        return remoteSources;
+    }
+}

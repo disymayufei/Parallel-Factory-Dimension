@@ -82,7 +82,8 @@ public abstract class ServerChunkCacheMixin {
 		}
 
 		ServerLevel self = (ServerLevel) this.getLevel();
-		if (DimensionTickCoordinator.getCurrentDimension() != self) {
+		boolean remote = DimensionTickCoordinator.getCurrentDimension() != self;
+		if (remote && !DimensionTickCoordinator.hasLogisticsAccess(self)) {
 			cir.setReturnValue(create ? DimensionTickCoordinator.emptyChunkFor(self, x, z) : null);
 			return;
 		}
@@ -95,6 +96,10 @@ public abstract class ServerChunkCacheMixin {
 		}
 		if (chunk != null) {
 			cir.setReturnValue(chunk);
+			return;
+		}
+		if (remote) {
+			cir.setReturnValue(create ? DimensionTickCoordinator.emptyChunkFor(self, x, z) : null);
 			return;
 		}
 
@@ -120,7 +125,7 @@ public abstract class ServerChunkCacheMixin {
 		}
 
 		ServerLevel self = (ServerLevel) this.getLevel();
-		if (DimensionTickCoordinator.getCurrentDimension() != self) {
+		if (DimensionTickCoordinator.getCurrentDimension() != self && !DimensionTickCoordinator.hasLogisticsAccess(self)) {
 			cir.setReturnValue(null);
 			return;
 		}

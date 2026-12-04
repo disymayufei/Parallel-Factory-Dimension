@@ -23,3 +23,7 @@ side="BOTH"
 [[mixins]]
 config="dimparallel_factory.mixins.json"
 
+["lithium:options"]
+"mixin.world.chunk_access" = false
+"mixin.world.inline_block_access" = false
+

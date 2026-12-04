@@ -16,6 +16,9 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.HashSet;
+import java.util.Set;
+import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
@@ -27,6 +30,7 @@ public final class DimParallelConfig {
 	public static volatile int maxThreads = -1;
 	public static volatile int maxChainedNeighborUpdates = 1000000;
 	public static volatile int maxLoadedFactories = 20;
+	public static volatile Set<ResourceLocation> mainThreadDimensions = Set.of();
 
 	private DimParallelConfig() {
 	}
@@ -38,6 +42,7 @@ public final class DimParallelConfig {
 		defaults.setProperty("maxThreads", "-1");
 		defaults.setProperty("maxChainedNeighborUpdates", "1000000");
 		defaults.setProperty("maxLoadedFactories", "20");
+		defaults.setProperty("mainThreadDimensions", "");
 
 		Path file = cn.disy920.dimparallel_factory.ModIdentity.storage(configDir, ".properties");
 		if (Files.notExists(file)) {
@@ -67,6 +72,23 @@ public final class DimParallelConfig {
 			1000000
 		);
 		maxLoadedFactories = ints(loaded.getProperty("maxLoadedFactories", "20"), 20);
+		var selected = new HashSet<ResourceLocation>();
+		for (String entry : loaded.getProperty("mainThreadDimensions", "").split(",")) {
+			String name = entry.trim();
+			if (name.isEmpty()) {
+				continue;
+			}
+			ResourceLocation id = ResourceLocation.tryParse(name);
+			if (id == null) {
+				LOGGER.warn("[dimparallel_factory] Ignoring invalid mainThreadDimensions entry '{}'", name);
+			} else {
+				selected.add(id);
+			}
+		}
+		mainThreadDimensions = Set.copyOf(selected);
+		if (!mainThreadDimensions.isEmpty()) {
+			LOGGER.info("[dimparallel_factory] Dimensions assigned to the server thread: {}", mainThreadDimensions);
+		}
 		if (maxLoadedFactories < 1) {
 			LOGGER.warn("[dimparallel_factory] maxLoadedFactories must be positive; using 20");
 			maxLoadedFactories = 20;
