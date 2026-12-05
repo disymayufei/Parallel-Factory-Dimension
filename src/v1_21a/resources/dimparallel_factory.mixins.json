@@ -5,6 +5,8 @@
   "plugin": "cn.disy920.dimparallel_factory.mixin.DimParallelMixinPlugin",
   "client": ["FactoryGuideBookMixin", "SableAnimationRandomMixin"],
   "mixins": [
+    "FactoryExplosionMixin",
+    "ExplosionClipTraversalMixin",
     "CreateLogisticsLinkMixin",
     "CreateFactoryPanelNetworkMixin",
     "CreateLogisticsUnloadMixin",

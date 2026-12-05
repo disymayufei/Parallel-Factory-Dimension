@@ -6,6 +6,7 @@ import cn.disy920.dimparallel_factory.factory.travel.FactoryPortals;
 import cn.disy920.dimparallel_factory.item.BiomassCapsule;
 import cn.disy920.dimparallel_factory.mixin.CreateDeployerOwnerAccessor;
 import cn.disy920.dimparallel_factory.mixin.ExplosionDamageSourceAccessor;
+import cn.disy920.dimparallel_factory.factory.performance.FactoryExplosionWork;
 import cn.disy920.dimparallel_factory.mixin.ProjectileOwnerAccessor;
 
 import java.util.UUID;
@@ -147,6 +148,17 @@ public final class FactoryProtection {
             : entity instanceof EnderDragon ? "dragon_destroy" : null;
         if (permission != null && !permitsEnvironment(entity.level(), permission)) {
             event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent
+    public void onExplosionStart(ExplosionEvent.Start event) {
+        if (event.getLevel() instanceof ServerLevel level && FactoryExplosionWork.applies(level)) {
+            var explosion = event.getExplosion();
+            var pos = explosion.center();
+            if (FactoryExplosionWork.radius(explosion.radius()) == 0 || !FactoryExplosionWork.validPoint(pos.x, pos.y, pos.z)) {
+                event.setCanceled(true);
+            }
         }
     }
 

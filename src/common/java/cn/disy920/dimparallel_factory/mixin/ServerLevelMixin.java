@@ -12,17 +12,25 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.factory.performance.FactoryExplosionWork;
 import java.util.function.BooleanSupplier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerLevel.class)
 public abstract class ServerLevelMixin {
+	// ServerLevel 同时用该参数计算服务端爆炸并构造客户端数据包。
+	@ModifyVariable(method = "explode", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+	private float dimparallel_factory$limitFactoryBlastRadius(float radius) {
+		return FactoryExplosionWork.applies((ServerLevel)(Object)this) ? FactoryExplosionWork.radius(radius) : radius;
+	}
+
 	@Inject(method = "tick", at = @At("HEAD"))
 	private void dimparallel_factory$drainHandoffQueue(BooleanSupplier haveTime, CallbackInfo ci) {
 		if (DimensionTickCoordinator.isEnabled()) {
