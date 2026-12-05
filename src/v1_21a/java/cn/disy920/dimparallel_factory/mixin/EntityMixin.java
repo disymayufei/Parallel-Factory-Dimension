@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.state.BlockState;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.EndPortalBlock;
 import org.spongepowered.asm.mixin.Mixin;
@@ -80,8 +81,9 @@ public abstract class EntityMixin {
 			&& DimensionTickCoordinator.isParallelThread()
 			&& self.level() instanceof ServerLevel
 			&& self.portalProcess != null
-			&& !(self.portalProcess instanceof PortalProcessorMixin portalProcessor
-				&& portalProcessor.dimparallel_factory$getPortal() instanceof EndPortalBlock)) {
+			&& (!(self.portalProcess instanceof PortalProcessorMixin portalProcessor
+				&& portalProcessor.dimparallel_factory$getPortal() instanceof EndPortalBlock)
+				|| self instanceof ServerPlayer && FactoryPortals.isEndExit(self.level(), self.portalProcess))) {
 			DimensionTickCoordinator.deferToServerThread(() -> {
 				if (!self.isRemoved()) {
 					this.dimparallel_factory$callHandlePortal();

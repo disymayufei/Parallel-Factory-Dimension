@@ -143,6 +143,18 @@ public final class FactoryTravel {
         return 1;
     }
 
+    /** 末地出口使用主世界救援落点时，不读取或消费齿轮的往返记录。 */
+    public static DimensionTransition endExitFallback(ServerPlayer player, boolean missingSpawn,
+            DimensionTransition.PostDimensionTransition after) {
+        var target = FactoryExitLanding.resolve(player, Optional.empty());
+        if (target.isPresent()) {
+            var landing = target.get();
+            return new DimensionTransition(landing.level(), landing.pos(), Vec3.ZERO, landing.yaw(), landing.pitch(), missingSpawn, after);
+        }
+        var world = player.serverLevel().getServer().overworld();
+        return missingSpawn ? DimensionTransition.missingRespawnBlock(world, player, after) : new DimensionTransition(world, player, after);
+    }
+
     /** 原版选择登录维度前，为离线期间被移出工厂的玩家恢复返回位置。 */
     public static @NotNull Optional<ResourceKey<Level>> restoreRevokedLogin(ServerPlayer player) {
         CompoundTag persisted = persisted(player);

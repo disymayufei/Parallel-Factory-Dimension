@@ -3,6 +3,9 @@ package cn.disy920.dimparallel_factory.mixin;
 import cn.disy920.dimparallel_factory.factory.travel.FactoryPortals;
 
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
+import cn.disy920.dimparallel_factory.factory.permission.FactoryAdmission;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.PortalProcessor;
 import net.minecraft.world.level.portal.DimensionTransition;
@@ -24,6 +27,13 @@ public abstract class FactoryPortalDestinationMixin {
     private void dimparallel_factory$blockFactoryDestination(ServerLevel origin, Entity entity, CallbackInfoReturnable<DimensionTransition> ci) {
         var transition = ci.getReturnValue();
         if (transition != null && FactoryPortals.disabledIn(transition.newLevel())) {
+            if (entity instanceof ServerPlayer player
+                    && FactoryPortals.isEndExit(origin, (PortalProcessor)(Object)this)
+                    && player.getRespawnPosition() != null && player.getRespawnDimension() == transition.newLevel().dimension()
+                    && FactoryAdmission.mayStay(FactoryRuntime.require(origin.getServer()), player.getRespawnDimension().location().toString(),
+                        player.getUUID(), player.hasPermissions(2))) {
+                return;
+            }
             ci.setReturnValue(null);
         }
     }
