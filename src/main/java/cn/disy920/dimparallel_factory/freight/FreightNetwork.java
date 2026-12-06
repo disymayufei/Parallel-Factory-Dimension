@@ -43,16 +43,27 @@ public final class FreightNetwork {
     private final Set<End> scheduled = ConcurrentHashMap.newKeySet();
     private final Set<End> pulses = ConcurrentHashMap.newKeySet();
     private volatile boolean failed;
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(runnable -> {
+        var thread = new Thread(runnable, "factory-freight-save");
+        thread.setDaemon(true);
+        return thread;
+    });
     private boolean checkpointRequested;
+    private final ExecutorService cleaner = Executors.newSingleThreadExecutor(runnable -> {
+        var thread = new Thread(runnable, "factory-freight-cleanup");
+        thread.setDaemon(true);
+        return thread;
+    });
     private volatile boolean sessionUsed;
     private record Selection(UUID token, End end) {}
     private static final class Route {
         final UUID id, owner;
         final End source, target;
         @Nullable Parcel cargo;
-        UUID ingressSession;
+        final Deque<Parcel> backlog = new ArrayDeque<>();
+        CompletableFuture<Void> write;
+        long highestIssued;
         boolean arrived;
-        int reviews;
         Route(UUID id, UUID owner, End source, End target) {
             this.id = id; this.owner = owner; this.source = source; this.target = target;
         }
@@ -64,11 +75,12 @@ public final class FreightNetwork {
             return tag;
         }
     }
-    private record Parcel(UUID id, UUID owner, UUID route, CompoundTag stack, boolean outgoing, boolean review) {
-        CompoundTag save(UUID session) {
+    private record Parcel(UUID id, UUID owner, UUID route, CompoundTag stack, long sequence, boolean retry) {
+        CompoundTag save(UUID session, boolean outgoing) {
             var tag = new CompoundTag();
             tag.putUUID("session", session); tag.putUUID("owner", owner); tag.putUUID("route", route);
             tag.put("stack", stack); tag.putBoolean("outgoing", outgoing);
+            tag.putLong("sequence", sequence);
             return tag;
         }
     }
@@ -80,10 +92,30 @@ public final class FreightNetwork {
     }
 
     public static void start(MinecraftServer server) throws IOException {
-        NETWORKS.put(server, new FreightNetwork(server));
+        var network = new FreightNetwork(server);
+        NETWORKS.put(server, network);
+        // The spawn area can be loaded before ServerStartedEvent.
+        for (var level : server.getAllLevels()) {
+            for (End end : network.routes.keySet()) {
+                if (!level.dimension().location().toString().equals(end.dimension())) {
+                    continue;
+                }
+                var pos = BlockPos.of(end.pos());
+                var chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
+                if (chunk != null && chunk.getBlockEntity(pos) instanceof TerminalEntity terminal && end.equals(terminal.end())) {
+                    network.online(terminal);
+                }
+            }
+        }
     }
 
-    public static void stop(MinecraftServer server) { NETWORKS.remove(server); }
+    public static void stop(MinecraftServer server) {
+        var network = NETWORKS.remove(server);
+        if (network != null) {
+            network.writer.close();
+            network.cleaner.close();
+        }
+    }
 
     private FreightNetwork(MinecraftServer server) throws IOException {
         this.server = server;
@@ -103,25 +135,29 @@ public final class FreightNetwork {
             for (Path path : files) {
                 var tag = Objects.requireNonNull(NbtIo.read(path));
                 UUID epoch = tag.getUUID("session");
-                boolean review = !journal.clean(epoch);
-                Parcel p = new Parcel(fileId(path), tag.getUUID("owner"), tag.getUUID("route"),
-                    tag.getCompound("stack"), tag.getBoolean("outgoing"), review);
-                if (p.outgoing && !review) { journal.remove(p.id, "parcel"); continue; }
+                UUID id = fileId(path);
+                if (tag.getBoolean("outgoing") && journal.clean(epoch)) {
+                    journal.remove(id, "parcel");
+                    continue;
+                }
+                Parcel p = new Parcel(id, tag.getUUID("owner"), tag.getUUID("route"), tag.getCompound("stack"),
+                    tag.getLong("sequence"), true);
                 Route r = byId.get(p.route);
                 if (r != null) {
-                    if (p.review) {
-                        r.reviews++;
-                    }
-                    if (!p.outgoing) {
-                        if (r.cargo != null) {
-                            throw new IOException("Conflicting freight parcels: " + path);
-                        }
-                        r.cargo = p;
-                        r.ingressSession = epoch;
-                    }
+                    r.backlog.add(p);
+                    r.highestIssued = Math.max(r.highestIssued, p.sequence);
                 }
                 pending.put(p.id, p);
             }
+        }
+        for (Route route : byId.values()) {
+            // Resolve numbered deliveries before assigning numbers to legacy records.
+            var ordered = route.backlog.stream().sorted(Comparator
+                .comparing((Parcel p) -> p.sequence == 0)
+                .thenComparingLong(Parcel::sequence).thenComparing(Parcel::id)).toList();
+            route.backlog.clear();
+            route.backlog.addAll(ordered);
+            route.cargo = route.backlog.poll();
         }
     }
 
@@ -130,6 +166,10 @@ public final class FreightNetwork {
     /** 仅在正常停服流程完成世界保存和关闭后调用。 */
     public void savedOnStop() {
         if (!normalStop || failed || !sessionUsed) {
+            return;
+        }
+        awaitWrites();
+        if (failed) {
             return;
         }
         try { journal.write(journal.session, "clean", new CompoundTag()); }
@@ -142,26 +182,48 @@ public final class FreightNetwork {
 
     private void checkpoint() {
         checkpointRequested = false;
+        server.saveEverything(false, true, true);
+    }
+
+    /** Rotate before the full save. Transfers made during the save belong to the next epoch. */
+    public @Nullable UUID beforeFullSave() {
+        if (!sessionUsed || failed || !server.isSameThread()
+                || cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.isParallelThread()) {
+            return null;
+        }
         UUID previous = journal.session;
         journal.session = UUID.randomUUID();
         sessionUsed = false;
-        try {
-            if (!server.saveEverything(false, true, true)) {
+        return previous;
+    }
+
+    public void afterFullSave(UUID previous) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                if (!failed) {
+                    journal.write(previous, "clean", new CompoundTag());
+                }
+            } catch (IOException e) {
+                fail(e);
+            }
+        }, writer).thenRunAsync(() -> {
+            if (failed) {
                 return;
             }
-            journal.write(previous, "clean", new CompoundTag());
             try (var files = Files.newDirectoryStream(journal.directory, "*.parcel")) {
                 for (Path path : files) {
-                    var tag = Objects.requireNonNull(NbtIo.read(path));
-                    if (tag.getBoolean("outgoing") && journal.clean(tag.getUUID("session"))) {
+                    var tag = NbtIo.read(path);
+                    if (tag != null && tag.getBoolean("outgoing") && previous.equals(tag.getUUID("session"))) {
                         journal.remove(fileId(path), "parcel");
                     }
                 }
+            } catch (IOException e) {
+                LogUtils.getLogger().warn("Deferred freight receipt cleanup to next startup.", e);
             }
-        } catch (IOException e) { fail(e); }
+        }, cleaner);
     }
 
-    private void fail(Exception e) {
+    private void fail(Throwable e) {
         failed = true;
         LogUtils.getLogger().error("Freight storage failed. Terminal I/O is paused until restart.", e);
     }
@@ -174,7 +236,16 @@ public final class FreightNetwork {
 
     void online(TerminalEntity entity) {
         End end = entity.end();
-        online.put(end, entity);
+        Route r = routes.get(end);
+        if (r != null && !end.sender()) {
+            synchronized (r) {
+                r.arrived = false;
+                r.highestIssued = Math.max(r.highestIssued, entity.inbox.sequence(r.id));
+                online.put(end, entity);
+            }
+        } else {
+            online.put(end, entity);
+        }
         schedule(end);
     }
 
@@ -191,7 +262,7 @@ public final class FreightNetwork {
         Route r = routes.get(end);
         if (r != null) {
             synchronized (r) {
-                if (!failed && r.cargo == null && r.reviews == 0) {
+                if (!failed && r.cargo == null) {
                     unlink(r);
                 }
             }
@@ -236,7 +307,7 @@ public final class FreightNetwork {
                 if (!actor.equals(existing.owner) && !player.hasPermissions(2)) {
                     return "denied";
                 }
-                if (existing.cargo != null || existing.reviews > 0) {
+                if (existing.cargo != null) {
                     return "busy";
                 }
                 return unlink(existing);
@@ -287,7 +358,7 @@ public final class FreightNetwork {
         }
         synchronized (r) {
             if (failed || routes.get(end) != r || online.get(end) != entity || !online.containsKey(r.target)
-                    || r.cargo != null || r.reviews != 0 || !valid(r)) {
+                    || r.cargo != null || (r.write != null && !r.write.isDone()) || !valid(r)) {
                 return stack;
             }
             var receiver = online.get(r.target);
@@ -299,11 +370,12 @@ public final class FreightNetwork {
             int accepted = Math.min(stack.getCount(), limit);
             if (!simulate) {
                 try {
+                    long next = Math.incrementExact(r.highestIssued);
                     var p = new Parcel(UUID.randomUUID(), r.owner, r.id,
-                        (CompoundTag)stack.copyWithCount(accepted).save(server.registryAccess()), false, false);
+                        (CompoundTag)stack.copyWithCount(accepted).save(server.registryAccess()), next, false);
                     UUID epoch = journal.session;
-                    journal.write(p.id, "parcel", p.save(epoch));
-                    r.ingressSession = epoch;
+                    journal.write(p.id, "parcel", p.save(epoch, false));
+                    r.highestIssued = next;
                     sessionUsed = true;
                     r.cargo = p; r.arrived = false; pending.put(p.id, p);
                 } catch (IOException | RuntimeException e) { fail(e); return stack; }
@@ -320,57 +392,97 @@ public final class FreightNetwork {
             return ItemStack.EMPTY;
         }
         synchronized (r) {
-            if (failed || online.get(end) != entity || !r.arrived || r.cargo == null || r.reviews != 0 || !valid(r)) {
+            if (failed || online.get(end) != entity || !r.arrived || r.cargo == null || !valid(r)) {
                 return ItemStack.EMPTY;
             }
             ItemStack stock = ItemStack.parseOptional(server.registryAccess(), r.cargo.stack);
             if (stock.isEmpty()) {
                 return ItemStack.EMPTY;
             }
-            ItemStack result = stock.split(Math.min(count, stock.getCount()));
-            if (simulate) {
-                return result;
+            int taken = Math.min(count, entity.inbox.remaining());
+            if (taken <= 0 || r.cargo.sequence != entity.inbox.sequence(r.id)) {
+                return ItemStack.EMPTY;
             }
-            if (stock.isEmpty()) {
-                if (!release(r.cargo)) {
-                    return ItemStack.EMPTY;
+            ItemStack result = stock.copyWithCount(taken);
+            if (!simulate) {
+                entity.inbox.take(taken);
+                entity.setChanged();
+                if (entity.inbox.remaining() == 0) {
+                    complete(r, r.cargo);
                 }
-            } else {
-                try {
-                    Parcel remainder = new Parcel(r.cargo.id, r.owner, r.id, (CompoundTag)stock.save(server.registryAccess()), false, false);
-                    Parcel receipt = new Parcel(UUID.randomUUID(), r.owner, r.id, (CompoundTag)result.save(server.registryAccess()), true, false);
-                    journal.split(remainder.id, remainder.save(r.ingressSession), receipt.id, receipt.save(journal.session));
-                    r.cargo = remainder;
-                    pending.put(remainder.id, remainder);
-                    sessionUsed = true;
-                } catch (IOException | RuntimeException e) { fail(e); return ItemStack.EMPTY; }
+                pulse(end);
             }
-            pulse(end);
             return result;
         }
     }
 
-    private boolean release(Parcel p) {
-        // 机械动力相邻的物品栏会独立存盘，因此必须保留完整回执，直到确认世界已保存。
-        Parcel receipt = new Parcel(p.id, p.owner, p.route, p.stack, true, false);
-        try { journal.write(p.id, "parcel", receipt.save(journal.session)); }
-        catch (IOException e) { fail(e); return false; }
+    private CompletableFuture<Void> persist(Parcel p, boolean outgoing) {
+        var tag = p.save(journal.session, outgoing);
         sessionUsed = true;
-        forget(p);
-        return true;
+        return CompletableFuture.runAsync(() -> {
+            try {
+                journal.write(p.id, "parcel", tag);
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, writer).whenComplete((unused, error) -> {
+            if (error != null) {
+                fail(error);
+            }
+        });
     }
 
-    private void forget(Parcel p) {
+    private void awaitWrites() {
+        CompletableFuture.runAsync(() -> {}, writer).join();
+    }
+
+    private void complete(Route r, Parcel p) {
+        // The admission record remains recoverable until its output receipt is durable.
+        r.write = persist(p, true);
+        r.write.thenRun(() -> schedule(r.target));
         pending.remove(p.id);
-        Route r = byId.get(p.route);
-        if (r == null) {
+        r.cargo = r.backlog.poll();
+        r.arrived = false;
+        schedule(r.target);
+    }
+
+    private void deliver(Route r, TerminalEntity receiver) {
+        if (r.write != null) {
+            if (!r.write.isDone() || r.write.isCompletedExceptionally()) {
+                return;
+            }
+            r.write = null;
+        }
+        Parcel p = r.cargo;
+        if (p == null || r.arrived || receiver == null) {
             return;
         }
-        if (r.cargo == p) { r.cargo = null; r.arrived = false; }
-        if (p.review) {
-            r.reviews--;
+        var inbox = receiver.inbox;
+        long seen = inbox.sequence(r.id);
+        if (p.sequence == 0) {
+            long next = Math.incrementExact(Math.max(r.highestIssued, seen));
+            r.highestIssued = next;
+            var numbered = new Parcel(p.id, p.owner, p.route, p.stack, next, p.retry);
+            r.cargo = numbered;
+            pending.put(p.id, numbered);
+            r.write = persist(numbered, false);
+            r.write.thenRun(() -> schedule(r.target));
+            return;
         }
-        schedule(r.target);
+        if (p.sequence < seen || (p.sequence == seen && inbox.remaining() == 0)) {
+            complete(r, p);
+            return;
+        }
+        if (p.sequence > seen) {
+            int count = ItemStack.parseOptional(server.registryAccess(), p.stack).getCount();
+            if (count == 0 || inbox.remaining() != 0) {
+                return;
+            }
+            inbox.receive(r.id, p.sequence, count);
+            receiver.setChanged();
+        }
+        r.arrived = true;
+        pulse(r.target);
     }
 
     private void pulse(End end) { pulses.add(end); schedule(end); }
@@ -389,8 +501,8 @@ public final class FreightNetwork {
             Route r = routes.get(end);
             if (r != null) {
                 synchronized (r) {
-                    if (!failed && !r.arrived && r.cargo != null && r.reviews == 0 && online.containsKey(r.target)) {
-                        r.arrived = true; pulse(r.target);
+                    if (!failed) {
+                        deliver(r, online.get(r.target));
                     }
                 }
             }
@@ -414,7 +526,7 @@ public final class FreightNetwork {
         if (r == null) {
             return false;
         }
-        synchronized (r) { return r.cargo != null || r.reviews > 0; }
+        synchronized (r) { return r.cargo != null; }
     }
 
     String status(TerminalEntity terminal) {
@@ -426,9 +538,6 @@ public final class FreightNetwork {
             return "unbound";
         }
         synchronized (r) {
-            if (r.reviews != 0) {
-                return "review";
-            }
             if (!valid(r)) {
                 return "permission_paused";
             }
@@ -447,7 +556,7 @@ public final class FreightNetwork {
             .sorted(Comparator.comparing(Parcel::id)).skip((page - 1L) * 8).limit(8).map(p -> {
                 Route r = byId.get(p.route);
                 String locations = r == null ? "" : location(r.source) + " → " + location(r.target);
-                String state = p.review ? (p.outgoing ? "verify_output" : "verify_input") : "in_transit";
+                String state = r == null ? "orphan" : p.retry ? "retry" : "in_transit";
                 return (net.minecraft.network.chat.Component) net.minecraft.network.chat.Component.translatable("dimparallel_factory.freight." + state)
                     .append("  " + p.id + "  " + p.stack.getString("id") + " ×" + (p.stack.contains("count") ? p.stack.getInt("count") : 1) + "  " + locations);
             }).toList();
@@ -467,21 +576,28 @@ public final class FreightNetwork {
             if (failed || pending.get(id) != p) {
                 return "unavailable";
             }
-            if (acknowledge) {
-                if (!p.review) {
-                    return "unavailable";
-                }
-                try { journal.remove(id, "parcel"); }
-                catch (IOException e) { fail(e); return "error"; }
-                forget(p);
-                return "acknowledged";
+            if (r != null) {
+                return "auto_delivery";
             }
-            if (!player.getMainHandItem().isEmpty()) {
+            if (!player.hasPermissions(2)) {
+                return "denied";
+            }
+            if (!acknowledge && !player.getMainHandItem().isEmpty()) {
                 return "empty_hand";
             }
             var item = ItemStack.parseOptional(server.registryAccess(), p.stack);
-            if (item.isEmpty() || !release(p)) {
+            if (!acknowledge && item.isEmpty()) {
                 return "error";
+            }
+            try {
+                journal.remove(p.id, "parcel");
+            } catch (IOException e) {
+                fail(e);
+                return "error";
+            }
+            pending.remove(p.id);
+            if (acknowledge) {
+                return "acknowledged";
             }
             player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, item);
             return "recovered";

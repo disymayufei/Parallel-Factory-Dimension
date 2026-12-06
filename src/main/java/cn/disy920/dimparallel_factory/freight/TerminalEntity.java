@@ -15,6 +15,7 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.NotNull;
 
 public final class TerminalEntity extends BlockEntity implements IItemHandler {
+    final FreightInbox inbox = new FreightInbox();
     private UUID id = UUID.randomUUID();
     private @Nullable UUID placer;
 
@@ -97,6 +98,7 @@ public final class TerminalEntity extends BlockEntity implements IItemHandler {
     @Override
     protected void saveAdditional(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        inbox.save(tag);
         tag.putUUID("terminal", id);
         if (placer != null) {
             tag.putUUID("placer", placer);
@@ -106,6 +108,7 @@ public final class TerminalEntity extends BlockEntity implements IItemHandler {
     @Override
     protected void loadAdditional(@NotNull CompoundTag tag, @NotNull HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        inbox.load(tag);
         if (tag.hasUUID("terminal")) {
             id = tag.getUUID("terminal");
         }

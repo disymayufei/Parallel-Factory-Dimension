@@ -64,7 +64,8 @@ final class FreightJournal {
         syncDirectory();
     }
 
-    private void syncDirectory() throws IOException {
+    private void syncDirectory() throws IOException { syncDirectory(directory); }
+    static void syncDirectory(Path directory) throws IOException {
         // Windows 不支持为目录打开 FileChannel。
         if (FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
             try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) { channel.force(true); }
