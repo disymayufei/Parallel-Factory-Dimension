@@ -32,9 +32,17 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(final String targetClassName, final String mixinClassName) {
+        if (mixinClassName.endsWith(".FactoryControllerTickMixin") || mixinClassName.endsWith(".FactoryControllerGaugeMixin")
+                || mixinClassName.endsWith(".FactoryControllerDemandMixin")) {
+            return LoadingModList.get().getModFileById("createfactorycontroller") != null;
+        }
 		if (mixinClassName.equals("cn.disy920.dimparallel_factory.mixin.SableAnimationRandomMixin")) {
 			return LoadingModList.get().getModFileById("sable") != null;
 		}
+        if (mixinClassName.endsWith(".CreateGaugeOrdersMixin") || mixinClassName.endsWith(".CreateRedstoneOrderMixin") || mixinClassName.endsWith(".CreateOrderPacketMixin") || mixinClassName.endsWith(".CreateTickerOrdersMixin")
+                || mixinClassName.endsWith(".CreateTickerAddressAccessor")) {
+            return LoadingModList.get().getModFileById("create") != null;
+        }
 		return true;
 	}
 

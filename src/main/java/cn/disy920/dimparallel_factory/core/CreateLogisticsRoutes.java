@@ -1,8 +1,10 @@
 package cn.disy920.dimparallel_factory.core;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -15,6 +17,7 @@ public final class CreateLogisticsRoutes<L> {
     private record Endpoint<L>(L level, UUID network, boolean supplier) {}
     private final Map<Object, Endpoint<L>> endpoints = new IdentityHashMap<>();
     private Map<L, Set<L>> remoteSources = Map.of();
+    private Map<UUID, List<Object>> supplierLinks = Map.of();
     private boolean changed;
 
     public synchronized void update(Object token, L level, @Nullable UUID network, boolean supplier) {
@@ -31,6 +34,8 @@ public final class CreateLogisticsRoutes<L> {
         changed = true;
     }
 
+    public synchronized boolean contains(Object token) { return endpoints.containsKey(token); }
+
     public synchronized void remove(Object token) {
         if (endpoints.remove(token) != null) {
             changed = true;
@@ -46,20 +51,33 @@ public final class CreateLogisticsRoutes<L> {
     public synchronized void clear() {
         endpoints.clear();
         remoteSources = Map.of();
+        supplierLinks = Map.of();
         changed = false;
     }
 
     /** 同一刻只使用一份快照，避免中途改频使维度被重复调度或漏掉。 */
     public synchronized Map<L, Set<L>> remoteSources() {
+        rebuildIfChanged();
+        return remoteSources;
+    }
+
+    public synchronized List<Object> suppliers(UUID network) {
+        rebuildIfChanged();
+        return supplierLinks.getOrDefault(network, List.of());
+    }
+
+    private void rebuildIfChanged() {
         if (!changed) {
-            return remoteSources;
+            return;
         }
         Map<UUID, Set<L>> suppliers = new HashMap<>();
-        for (var endpoint : endpoints.values()) {
+        Map<UUID, List<Object>> links = new HashMap<>();
+        endpoints.forEach((token, endpoint) -> {
             if (endpoint.supplier()) {
                 suppliers.computeIfAbsent(endpoint.network(), id -> new HashSet<>()).add(endpoint.level());
+                links.computeIfAbsent(endpoint.network(), id -> new ArrayList<>()).add(token);
             }
-        }
+        });
         Map<L, Set<L>> result = new HashMap<>();
         for (var endpoint : endpoints.values()) {
             if (endpoint.supplier()) {
@@ -76,7 +94,8 @@ public final class CreateLogisticsRoutes<L> {
         }
         result.replaceAll((reader, sources) -> Set.copyOf(sources));
         remoteSources = Map.copyOf(result);
+        links.replaceAll((network, tokens) -> List.copyOf(tokens));
+        supplierLinks = Map.copyOf(links);
         changed = false;
-        return remoteSources;
     }
 }

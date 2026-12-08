@@ -112,6 +112,9 @@ public final class DimParallelMod {
         DimParallelConfig.load(FMLPaths.CONFIGDIR.get());
         DimensionTickCoordinator.setC2meThreadingGuardLoaded(ModList.get().isLoaded("c2me_fixes_general_threading_issues"));
         NeoForge.EVENT_BUS.register(this);
+        if (ModList.get().isLoaded("create")) {
+            NeoForge.EVENT_BUS.register(new cn.disy920.dimparallel_factory.logistics.CreateOrders());
+        }
         NeoForge.EVENT_BUS.register(new FactoryProtection());
         NeoForge.EVENT_BUS.register(BiomassCapsule.class);
         NeoForge.EVENT_BUS.addListener(FactoryTravel::rememberDeparture);
