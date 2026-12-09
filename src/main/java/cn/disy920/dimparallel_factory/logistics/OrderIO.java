@@ -8,7 +8,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-/** The disk thread owns the journal. World callbacks run after dimension workers have joined. */
+/** FIFO for admission and management. Independent shipment files may be persisted concurrently. */
 final class OrderIO implements AutoCloseable {
     interface Task<T> { T run(CreateOrderJournal journal) throws IOException; }
 
@@ -16,6 +16,8 @@ final class OrderIO implements AutoCloseable {
     private final ExecutorService writer = Executors.newSingleThreadExecutor(Thread.ofPlatform()
         .daemon().name("Factory order storage").factory());
     private final ConcurrentLinkedQueue<Runnable> completions = new ConcurrentLinkedQueue<>();
+    private final ExecutorService shipments = Executors.newFixedThreadPool(4, Thread.ofPlatform()
+        .daemon().name("Factory shipment storage ", 0).factory());
     private final AtomicInteger outstanding = new AtomicInteger();
     private volatile boolean failed;
 
@@ -26,17 +28,30 @@ final class OrderIO implements AutoCloseable {
     <T> boolean trySubmit(Task<T> work, Consumer<T> done) {
         int previous = outstanding.getAndUpdate(n -> n < MAX_PENDING ? n + 1 : n);
         if (previous >= MAX_PENDING) { return false; }
-        schedule(work, done);
+        schedule(writer, work, done);
         return true;
     }
 
     <T> void submit(Task<T> work, Consumer<T> done) {
         outstanding.incrementAndGet();
-        schedule(work, done);
+        schedule(writer, work, done);
     }
 
-    private <T> void schedule(Task<T> work, Consumer<T> done) {
-        writer.execute(() -> {
+    <T> void shipment(Task<T> work, Consumer<T> done) {
+        outstanding.incrementAndGet();
+        schedule(shipments, work, done);
+    }
+
+    <T> void whenReady(java.util.concurrent.CompletableFuture<T> read, Consumer<T> done) {
+        // The future owns no live world data. Late completions after shutdown stay in this session.
+        read.whenComplete((value, error) -> completions.add(() -> {
+            if (error != null) { throw new java.util.concurrent.CompletionException(error); }
+            done.accept(value);
+        }));
+    }
+
+    private <T> void schedule(ExecutorService executor, Task<T> work, Consumer<T> done) {
+        executor.execute(() -> {
             try {
                 if (failed) { outstanding.decrementAndGet(); return; }
                 T value = work.run(journal);
@@ -61,5 +76,8 @@ final class OrderIO implements AutoCloseable {
         }
     }
 
-    @Override public void close() { writer.close(); }
+    @Override public void close() {
+        writer.close();
+        shipments.close();
+    }
 }

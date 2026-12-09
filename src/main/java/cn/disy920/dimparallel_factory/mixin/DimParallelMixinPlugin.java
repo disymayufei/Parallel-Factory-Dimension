@@ -40,7 +40,8 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 			return LoadingModList.get().getModFileById("sable") != null;
 		}
         if (mixinClassName.endsWith(".CreateGaugeOrdersMixin") || mixinClassName.endsWith(".CreateRedstoneOrderMixin") || mixinClassName.endsWith(".CreateOrderPacketMixin") || mixinClassName.endsWith(".CreateTickerOrdersMixin")
-                || mixinClassName.endsWith(".CreateTickerAddressAccessor")) {
+                || mixinClassName.endsWith(".CreateTickerAddressAccessor") || mixinClassName.endsWith(".CreateInventoryIdentityMixin")
+                || mixinClassName.endsWith(".CreatePackagerInventoryMixin")) {
             return LoadingModList.get().getModFileById("create") != null;
         }
 		return true;

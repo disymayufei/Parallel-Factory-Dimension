@@ -14,8 +14,10 @@ public final class CreateOrderJournal {
     private static final Set<String> FINAL = Set.of("packed", "partial", "short", "closed");
     private final Path archive;
     private long sequence;
-    private final Set<String> blockedGauges = new HashSet<>();
+    private final Map<String, UUID> activeGauges = new HashMap<>();
     private final ArrayDeque<UUID> waiting = new ArrayDeque<>();
+    private final Map<UUID, Object> transitionLocks = new HashMap<>();
+    private final Object inboxWriter = new Object();
 
     public CreateOrderJournal(Path directory) throws IOException {
         files = new FreightJournal(directory);
@@ -38,8 +40,8 @@ public final class CreateOrderJournal {
             orders.put(id, tag);
             if (tag.hasUUID("owner")) { index(tag); }
             String state = tag.getString("state");
-            if (tag.contains("gauge") && Set.of("packing", "checkpoint", "review").contains(state)) {
-                blockedGauges.add(tag.getString("gauge"));
+            if (tag.contains("gauge") && state.equals("checkpoint")) {
+                activeGauges.put(tag.getString("gauge"), id);
             }
             switch (tag.getString("state")) {
                 case "queued", "checkpoint" -> waiting.add(id);
@@ -51,32 +53,42 @@ public final class CreateOrderJournal {
         }
     }
 
-    public synchronized UUID enqueue(CompoundTag data) throws IOException {
+    private synchronized long nextSequence() { return ++sequence; }
+
+    public UUID enqueue(CompoundTag data) throws IOException {
         UUID id = UUID.randomUUID();
         var entry = data.copy();
         entry.putUUID("id", id);
         entry.putLong("time", System.currentTimeMillis());
-        entry.putLong("sequence", ++sequence);
+        entry.putLong("sequence", nextSequence());
         entry.putString("state", "queued");
         files.write(id, "order", entry);
-        orders.put(id, entry);
-        if (entry.hasUUID("owner")) { index(entry); }
-        waiting.add(id);
+        synchronized (this) { orders.put(id, entry); }
+        if (entry.hasUUID("owner")) {
+            synchronized (inboxWriter) { index(entry); }
+        }
+        synchronized (this) { waiting.add(id); }
         return id;
     }
 
-    public synchronized UUID beginGauge(CompoundTag input) throws IOException {
+    public UUID beginGauge(CompoundTag input) throws IOException {
         String gauge = input.getString("gauge");
-        if (blockedGauges.contains(gauge)) { throw new IllegalStateException("Unresolved gauge order"); }
         UUID id = UUID.randomUUID();
+        synchronized (this) {
+            if (activeGauges.putIfAbsent(gauge, id) != null) { throw new IllegalStateException("Gauge order in progress"); }
+        }
         var entry = input.copy();
         entry.putUUID("id", id);
         entry.putLong("time", System.currentTimeMillis());
-        entry.putLong("sequence", ++sequence);
+        entry.putLong("sequence", nextSequence());
         entry.putString("state", "packing");
-        files.write(id, "order", entry);
-        orders.put(id, entry);
-        blockedGauges.add(gauge);
+        try {
+            files.write(id, "order", entry);
+        } catch (IOException | RuntimeException failure) {
+            synchronized (this) { activeGauges.remove(gauge, id); }
+            throw failure;
+        }
+        synchronized (this) { orders.put(id, entry); }
         return id;
     }
 
@@ -91,7 +103,7 @@ public final class CreateOrderJournal {
         Files.move(files.file(id, "order"), dest, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         FreightJournal.syncDirectory(dest.getParent());
         FreightJournal.syncDirectory(files.directory);
-        orders.remove(id);
+        synchronized (this) { orders.remove(id); }
     }
 
     private List<UUID> inbox(UUID owner) throws IOException {
@@ -123,8 +135,12 @@ public final class CreateOrderJournal {
         files.write(owner, "inbox", data);
     }
 
-    public synchronized boolean blockedGauge(String key) { return blockedGauges.contains(key); }
-    public synchronized Set<String> blockedGauges() { return Set.copyOf(blockedGauges); }
+    public synchronized boolean blockedGauge(String key) { return activeGauges.containsKey(key); }
+    public synchronized Set<String> blockedGauges() { return Set.copyOf(activeGauges.keySet()); }
+    public synchronized List<CompoundTag> pendingCheckpoints() {
+        return orders.values().stream().filter(order -> "checkpoint".equals(order.getString("state")))
+            .map(CompoundTag::copy).toList();
+    }
     public synchronized Set<UUID> waitingPlayerOrders() {
         var ids = new HashSet<UUID>();
         for (UUID id : waiting) {
@@ -157,18 +173,37 @@ public final class CreateOrderJournal {
             .limit(10).map(CompoundTag::copy).toList();
     }
 
-    public synchronized void transition(UUID id, String next, String detail, CompoundTag counts) throws IOException {
-        var entry = orders.get(id).copy();
+    public void transition(UUID id, String next, String detail, CompoundTag counts) throws IOException {
+        Object lock;
+        synchronized (this) {
+            if (!orders.containsKey(id)) { throw new IOException("Unknown active order " + id); }
+            lock = transitionLocks.computeIfAbsent(id, ignored -> new Object());
+        }
+        synchronized (lock) {
+            writeTransition(id, next, detail, counts);
+        }
+    }
+
+    private void writeTransition(UUID id, String next, String detail, CompoundTag counts) throws IOException {
+        CompoundTag entry;
+        synchronized (this) {
+            var previous = orders.get(id);
+            if (previous == null) { throw new IOException("Order already archived " + id); }
+            entry = previous.copy();
+        }
         entry.putString("state", next);
         entry.putString("detail", detail);
         if (counts != null) {
             entry.put("contents", counts);
         }
         files.write(id, "order", entry);
-        orders.put(id, entry);
-        if (entry.contains("gauge") && Set.of("packed", "partial", "closed").contains(next)) {
-            blockedGauges.remove(entry.getString("gauge"));
-        }
         if (FINAL.contains(next)) { archive(id); }
+        synchronized (this) {
+            if (FINAL.contains(next)) { transitionLocks.remove(id); }
+            else { orders.put(id, entry); }
+            if (entry.contains("gauge") && (FINAL.contains(next) || next.equals("review"))) {
+                activeGauges.remove(entry.getString("gauge"), id);
+            }
+        }
     }
 }

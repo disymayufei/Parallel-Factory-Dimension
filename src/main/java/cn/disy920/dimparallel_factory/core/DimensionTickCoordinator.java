@@ -23,6 +23,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import java.util.concurrent.CompletableFuture;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.minecraft.CrashReport;
@@ -39,6 +41,7 @@ public final class DimensionTickCoordinator {
 	private static volatile boolean serverFeaturesEnabled = false;
 
 	private static final ThreadLocal<Boolean> PARALLEL_WORKER = ThreadLocal.withInitial(() -> Boolean.FALSE);
+	private static final ThreadLocal<Boolean> IDLE_LEVEL_TASK = new ThreadLocal<>();
 	private static final ThreadLocal<ServerLevel> CURRENT_DIMENSION = new ThreadLocal<>();
 	private static final ThreadLocal<Set<ServerLevel>> LOGISTICS_SOURCES = new ThreadLocal<>();
 	private static final AtomicReference<ExecutorService> POOL = new AtomicReference<>();
@@ -50,6 +53,10 @@ public final class DimensionTickCoordinator {
 
 	public static boolean isParallelThread() {
 		return PARALLEL_WORKER.get();
+	}
+
+	public static boolean isSimulatingOnWorker() {
+		return isParallelThread() && !Boolean.TRUE.equals(IDLE_LEVEL_TASK.get());
 	}
 
 	public static @Nullable ServerLevel getCurrentDimension() {
@@ -243,6 +250,48 @@ public final class DimensionTickCoordinator {
 
 	public static LevelChunk emptyChunkFor(final Level level, final int x, final int z) {
 		return WorkerChunkReads.empty(level, x, z);
+	}
+
+	/** Called by the order coordinator after the world tasks have finished. A world task never waits on this pool. */
+	public static <T> T onIdleLevel(ServerLevel level, Supplier<T> work) {
+		if (getCurrentDimension() == level) {
+			return work.get();
+		}
+		return submitIdleLevel(level, work).join();
+	}
+
+	public static boolean usesIdleWorker(ServerLevel level) {
+		return isEnabled() && level.dimension() != Level.OVERWORLD
+			&& !DimParallelConfig.mainThreadDimensions.contains(level.dimension().location());
+	}
+
+	public static <T> CompletableFuture<T> submitIdleLevel(ServerLevel level, Supplier<T> work) {
+		if (!level.getServer().isSameThread()) {
+			throw new IllegalStateException("Only the server can dispatch a new idle level task");
+		}
+		if (!usesIdleWorker(level)) {
+			var previous = CURRENT_DIMENSION.get();
+			CURRENT_DIMENSION.set(level);
+			try {
+				return CompletableFuture.completedFuture(work.get());
+			} finally {
+				if (previous == null) { CURRENT_DIMENSION.remove(); }
+				else { CURRENT_DIMENSION.set(previous); }
+			}
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			CURRENT_DIMENSION.set(level);
+			PARALLEL_WORKER.set(true);
+			IDLE_LEVEL_TASK.set(true);
+			try {
+				return work.get();
+			} finally {
+				IDLE_LEVEL_TASK.remove();
+				WorkerChunkReads.finishTick();
+				PARALLEL_WORKER.remove();
+				CURRENT_DIMENSION.remove();
+			}
+		}, getPool());
 	}
 
 	private static ExecutorService getPool() {

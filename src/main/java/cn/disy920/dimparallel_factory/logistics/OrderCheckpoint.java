@@ -26,7 +26,7 @@ final class OrderCheckpoint {
     private final ArrayDeque<ChunkRef> witnesses = new ArrayDeque<>();
     private ChunkHolder waiting;
     private int retries;
-    Runnable uncertain;
+    java.util.function.Consumer<String> uncertain;
     private final ArrayDeque<Scan> scans = new ArrayDeque<>();
     private final Set<IOWorker> stores = new HashSet<>();
     private final ArrayList<CompletableFuture<Void>> writes = new ArrayList<>();
@@ -58,7 +58,9 @@ final class OrderCheckpoint {
         scans.add(new Scan(level, map.dimparallel_factory$orderChunks().iterator()));
     }
 
-    void savePromises(MinecraftServer server) {
+    void includePromises(CompletableFuture<Void> saved) { writes.add(saved); }
+
+    static CompletableFuture<Void> savePromises(MinecraftServer server) {
         // Use the same FIFO as vanilla saves of this file. Other SavedData (e.g. trains) is unrelated.
         var data = LogisticsNetworkSavedData.load(server);
         if (data.isDirty()) {
@@ -74,11 +76,11 @@ final class OrderCheckpoint {
                 } catch (Exception e) { written.completeExceptionally(e); }
             });
             data.setDirty(false);
-            writes.add(written);
+            return written;
         } else {
             var prior = new CompletableFuture<Void>();
             IOUtilities.withIOWorker(() -> prior.complete(null));
-            writes.add(prior);
+            return prior;
         }
     }
 
@@ -88,7 +90,10 @@ final class OrderCheckpoint {
         if (!witnesses.isEmpty()) {
             var ref = witnesses.remove();
             var chunk = ref.level.getChunkSource().getChunkNow(ref.pos.x, ref.pos.z);
-            if (chunk == null) { uncertain.run(); return true; }
+            if (chunk == null) {
+                uncertain.accept("订单涉及的区块已卸载 " + ref.level.dimension().location() + " " + ref.pos);
+                return true;
+            }
             save(ref.level, chunk);
             return false;
         }
@@ -103,13 +108,16 @@ final class OrderCheckpoint {
             }
             if (!(latest instanceof LevelChunk chunk) || !chunk.isUnsaved()) { continue; }
             if (!holder.isReadyForSaving()) {
-                if (++retries > 200) { uncertain.run(); return true; }
+                if (++retries > 200) {
+                    uncertain.accept("扫描未知容器时区块超过 200 tick 未就绪 " + scan.level.dimension().location() + " " + chunk.getPos());
+                    return true;
+                }
                 waiting = holder;
                 return false;
             }
             retries = 0;
             if (scan.level.getChunkSource().getChunkNow(chunk.getPos().x, chunk.getPos().z) != chunk) {
-                uncertain.run();
+                uncertain.accept("扫描未知容器时区块已卸载或更换 " + scan.level.dimension().location() + " " + chunk.getPos());
                 return true;
             }
             save(scan.level, chunk);
@@ -125,4 +133,6 @@ final class OrderCheckpoint {
         afterFlush.run();
         return true;
     }
+
+    boolean awaitingFlush() { return barrier != null; }
 }

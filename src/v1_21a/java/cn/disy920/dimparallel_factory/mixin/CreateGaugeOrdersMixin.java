@@ -39,7 +39,7 @@ abstract class CreateGaugeOrdersMixin {
     @Redirect(method = "getRelevantSummary", at = @At(value = "INVOKE",
         target = "Lcom/simibubi/create/content/logistics/packagerLink/LogisticsManager;getSummaryOfNetwork(Ljava/util/UUID;Z)Lcom/simibubi/create/content/logistics/packager/InventorySummary;"))
     private InventorySummary dimparallel_factory$stock(UUID network, boolean accurate) {
-        if (CreateOrders.active() && DimensionTickCoordinator.isParallelThread()) { return CreateOrders.workerSnapshot(network); }
+        if (CreateOrders.active() && DimensionTickCoordinator.isParallelThread() && GaugeOrders.shouldDefer()) { return CreateOrders.workerSnapshot(network); }
         return LogisticsManager.getSummaryOfNetwork(network, accurate);
     }
 
@@ -83,11 +83,11 @@ abstract class CreateGaugeOrdersMixin {
         else { original.call(panel, from, success); }
     }
 
-    @ModifyArg(method = "tryRestock", at = @At(value = "INVOKE",
+    @WrapOperation(method = {"tryRestock", "tickRequests"}, at = @At(value = "INVOKE",
         target = "Lcom/simibubi/create/content/logistics/packagerLink/RequestPromiseQueue;add(Lcom/simibubi/create/content/logistics/packagerLink/RequestPromise;)V"))
-    private RequestPromise dimparallel_factory$actualCount(RequestPromise promise) {
+    private void dimparallel_factory$actualPromise(RequestPromiseQueue queue, RequestPromise promise, Operation<Void> original) {
         var tx = GaugeOrders.current();
-        if (tx != null) { promise.promisedStack.count = tx.packed(promise.promisedStack.stack); }
-        return promise;
+        if (tx == null) { original.call(queue, promise); }
+        else { tx.promise(queue, promise); }
     }
 }

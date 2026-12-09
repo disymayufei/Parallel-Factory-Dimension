@@ -8,6 +8,8 @@
     "FactoryExplosionMixin",
     "ExplosionClipTraversalMixin",
     "CreateGaugeOrdersMixin",
+    "CreateInventoryIdentityMixin",
+    "CreatePackagerInventoryMixin",
     "FactoryControllerTickMixin",
     "FactoryControllerGaugeMixin",
     "FactoryControllerDemandMixin",
