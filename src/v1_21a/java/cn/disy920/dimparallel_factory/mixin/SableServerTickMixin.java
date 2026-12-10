@@ -14,8 +14,9 @@ public abstract class SableServerTickMixin {
 
     @WrapMethod(method = "tick", remap = false)
     private void dimparallel_factory$serializeSableTick(Operation<Void> original) {
-        if (!cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.isEnabled()) { original.call(); return; }
-        synchronized (dimparallel_factory$sableTickLock) {
+        if (cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.isEnabled()) {
+            synchronized (dimparallel_factory$sableTickLock) { original.call(); }
+        } else {
             original.call();
         }
     }

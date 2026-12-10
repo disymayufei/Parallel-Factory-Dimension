@@ -14,6 +14,7 @@ package cn.disy920.dimparallel_factory;
 import cn.disy920.dimparallel_factory.config.DimParallelConfig;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
 import cn.disy920.dimparallel_factory.core.CreateLogisticsRoutes;
+import cn.disy920.dimparallel_factory.core.SableStepChanges;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
@@ -168,6 +169,7 @@ public final class DimParallelMod {
 
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
+        SableStepChanges.finishWorldEffects(event.getServer());
         if (!DimensionTickCoordinator.serverFeaturesEnabled()) {
             return;
         }
@@ -192,6 +194,7 @@ public final class DimParallelMod {
 
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
+        SableStepChanges.forgetServer(event.getServer());
         SpacetimeGear.clearTrips();
         FactoryTickMonitor.forgetServer(event.getServer());
         FreightNetwork.stop(event.getServer());

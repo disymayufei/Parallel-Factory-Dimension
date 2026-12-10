@@ -12,6 +12,7 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.LoadedChunkAccess;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.locks.LockSupport;
@@ -44,7 +45,7 @@ import org.jetbrains.annotations.Nullable;
  * @reason 允许维度工作线程读取区块，避免因等待服务器主线程的任务队列而死锁
  */
 @Mixin(ServerChunkCache.class)
-public abstract class ServerChunkCacheMixin {
+public abstract class ServerChunkCacheMixin implements LoadedChunkAccess {
 	@Shadow
 	@Final
 	protected abstract @Nullable ChunkHolder getVisibleChunkIfPresent(long key);
@@ -130,17 +131,21 @@ public abstract class ServerChunkCacheMixin {
 			return;
 		}
 
+		cir.setReturnValue(dimparallel_factory$loadedChunk(x, z));
+	}
+
+	@Override
+	public @Nullable LevelChunk dimparallel_factory$loadedChunk(int x, int z) {
 		ChunkHolder holder = this.getVisibleChunkIfPresent(ChunkPos.asLong(x, z));
 		if (holder == null) {
-			cir.setReturnValue(null);
-			return;
+			return null;
 		}
 
 		ChunkAccess chunk = holder.getChunkIfPresent(ChunkStatus.FULL);
 		if (chunk == null && holder.getClass().getName().equals("dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder")) {
 			chunk = holder.getTickingChunk();
 		}
-		cir.setReturnValue(chunk instanceof LevelChunk levelChunk ? levelChunk : null);
+		return chunk instanceof LevelChunk levelChunk ? levelChunk : null;
 	}
 
 	@Unique

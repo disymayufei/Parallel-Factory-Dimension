@@ -32,11 +32,15 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(final String targetClassName, final String mixinClassName) {
+        if (mixinClassName.endsWith(".SableBeltCollisionMixin")) {
+            return LoadingModList.get().getModFileById("sable") != null && LoadingModList.get().getModFileById("create") != null;
+        }
         if (mixinClassName.endsWith(".FactoryControllerTickMixin") || mixinClassName.endsWith(".FactoryControllerGaugeMixin")
                 || mixinClassName.endsWith(".FactoryControllerDemandMixin")) {
             return LoadingModList.get().getModFileById("createfactorycontroller") != null;
         }
-		if (mixinClassName.equals("cn.disy920.dimparallel_factory.mixin.SableAnimationRandomMixin")) {
+		if (mixinClassName.equals("cn.disy920.dimparallel_factory.mixin.SableAnimationRandomMixin")
+			|| mixinClassName.endsWith(".SableCollisionCallbackMixin")) {
 			return LoadingModList.get().getModFileById("sable") != null;
 		}
         if (mixinClassName.endsWith(".CreateGaugeOrdersMixin") || mixinClassName.endsWith(".CreateRedstoneOrderMixin") || mixinClassName.endsWith(".CreateOrderPacketMixin") || mixinClassName.endsWith(".CreateTickerOrdersMixin")
@@ -76,15 +80,13 @@ public final class DimParallelMixinPlugin implements IMixinConfigPlugin {
 			|| !targetClassName.equals("dev.ryanhcode.sable.physics.impl.rapier.Rapier3D")) {
 			return;
 		}
+		// All scenes use this JNI bridge, including scene-less collider registry calls.
+		// JVM method monitors are released on both normal and exceptional native returns.
 		int required = Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE;
 		for (var method : targetClass.methods) {
-			if (method.name.equals("step") && method.desc.equals("(JD)V") && (method.access & required) == required) {
-				// JNI 方法没有 Java 方法体。由 JVM 在调用原生实现前获取 Rapier3D 的类锁。
+			if ((method.access & required) == required) {
 				method.access |= Opcodes.ACC_SYNCHRONIZED;
-				return;
 			}
 		}
-		org.slf4j.LoggerFactory.getLogger("dimparallel_factory").warn(
-			"Sable Rapier3D has no static native step(long, double); the Rapier step lock was not applied.");
 	}
 }
