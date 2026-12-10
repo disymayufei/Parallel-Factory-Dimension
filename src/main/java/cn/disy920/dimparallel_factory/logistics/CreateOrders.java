@@ -335,6 +335,9 @@ public final class CreateOrders {
     private record Forwarded(com.simibubi.create.content.logistics.packager.PackagingRequest request, int before) {}
 
     static record Output(ItemStack held, int queueSize, List<Forwarded> forwarding) {
+        private static final boolean HAS_RESOURCE_PACKAGES = net.neoforged.fml.ModList.get().getModContainerById("fluidlogistics")
+            .map(mod -> mod.getModInfo().getVersion().compareTo(new org.apache.maven.artifact.versioning.DefaultArtifactVersion("1.3.2")) >= 0)
+            .orElse(false);
         Output(PackagerBlockEntity p, Collection<com.simibubi.create.content.logistics.packager.PackagingRequest> requests) {
             this(p.heldBox, p.queuedExitingPackages.size(), requests.stream().filter(r -> r.item().getItem() instanceof PackageItem)
                 .map(r -> new Forwarded(r, r.getCount())).toList());
@@ -362,6 +365,10 @@ public final class CreateOrders {
                     multiplier -= amount;
                     if (multiplier == 0) { return; }
                 }
+            }
+            if (HAS_RESOURCE_PACKAGES) {
+                ResourcePackageContents.count(box, multiplier, counts);
+                return;
             }
             var contents = PackageItem.getContents(box);
             for (int i = 0; i < contents.getSlots(); i++) {

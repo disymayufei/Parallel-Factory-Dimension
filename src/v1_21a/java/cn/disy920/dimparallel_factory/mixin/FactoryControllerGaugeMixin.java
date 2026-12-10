@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class FactoryControllerGaugeMixin {
     @Shadow @Final public UUID networkId;
     @Shadow public ItemStack filter;
+    @Shadow public boolean ignoreData;
     @Shadow public int promiseLimit;
     @Shadow private boolean forceClearPromises;
     @Shadow public abstract int getPromised();
@@ -39,6 +40,11 @@ abstract class FactoryControllerGaugeMixin {
 
     @Inject(method = "tickStorageMonitor", at = @At("HEAD"), cancellable = true)
     private void dimparallel_factory$samplePromises(CallbackInfo ci) {
+        // Fluid Logistics stores the fluid identity in the filter's components. Its virtual
+        // gauge does not support ignoring them, but the controller can load a saved true flag.
+        if (ignoreData && getClass().getName().equals("io.github.nbcss.createfactorycontroller.content.component.gauge.CflFluidGaugeBehaviour")) {
+            ignoreData = false;
+        }
         var work = ControllerWork.current();
         if (work == null || filter.isEmpty()) {
             return;

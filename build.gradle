@@ -18,6 +18,7 @@ repositories {
         url = 'https://api.modrinth.com/maven'
         content {
             includeModule 'maven.modrinth', 'T9PomCSv'
+            includeModule 'maven.modrinth', 'g4AWLVIr'
         }
     }
     maven {
@@ -32,6 +33,11 @@ sourceSets.main.resources.srcDirs = ['src/main/resources', 'src/v1_21a/resources
 sourceSets.test.compileClasspath += sourceSets.main.compileClasspath
 sourceSets.test.runtimeClasspath += sourceSets.main.runtimeClasspath
 dependencies {
+    if (providers.gradleProperty('fluidLogisticsCompileJar').isPresent()) {
+        compileOnly files(providers.gradleProperty('fluidLogisticsCompileJar').get())
+    } else {
+        compileOnly('maven.modrinth:g4AWLVIr:HiLD5edv') { transitive = false }
+    }
     if (providers.gradleProperty('sableCompileJar').isPresent()) {
         compileOnly files(providers.gradleProperty('sableCompileJar').get())
     } else {
