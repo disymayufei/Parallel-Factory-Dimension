@@ -147,17 +147,21 @@ public final class CreateOrders {
                 if (player != null) { player.sendSystemMessage(Component.literal("物流订单队列已满，请稍后重试。")); }
                 return false;
             }
-            boolean queued = io.trySubmit(j -> j.get(j.enqueue(data)), record -> {
-                playerOrders.add(record.getUUID("id"));
-                if (record.hasUUID("owner")) {
-                    var online = level.getServer().getPlayerList().getPlayer(record.getUUID("owner"));
-                    if (online != null) { online.sendSystemMessage(message(record)); }
+            boolean queued = false;
+            try {
+                queued = io.enqueueOrder(data, record -> {
+                    playerOrders.add(record.getUUID("id"));
+                    if (record.hasUUID("owner")) {
+                        var online = level.getServer().getPlayerList().getPlayer(record.getUUID("owner"));
+                        if (online != null) { online.sendSystemMessage(message(record)); }
+                    }
+                });
+            } finally {
+                if (!queued) {
+                    admission.release();
                 }
-            });
-            if (!queued) {
-                admission.release();
-                if (player != null) { player.sendSystemMessage(Component.literal("物流存盘繁忙，请稍后重试。")); }
             }
+            if (!queued && player != null) { player.sendSystemMessage(Component.literal("物流存盘繁忙，请稍后重试。")); }
             return queued;
         } catch (RuntimeException error) {
             LogUtils.getLogger().error("Could not accept Create logistics order", error);
