@@ -1,0 +1,19 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0-only"
+[[mods]]
+modId="factory_stock_diagnostic"
+version="1.0.2"
+displayName="Factory Stock Diagnostic"
+[[dependencies.factory_stock_diagnostic]]
+modId="dimparallel_factory"
+type="required"
+versionRange="[1.7.0-neoforge.46-orders.3,)"
+ordering="AFTER"
+side="SERVER"
+[[dependencies.factory_stock_diagnostic]]
+modId="create"
+type="required"
+versionRange="[6.0.10,6.1)"
+ordering="AFTER"
+side="SERVER"

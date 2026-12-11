@@ -1,6 +1,7 @@
 # Gradle 构建文件
 .gradle/
 build/
+__pycache__/
 !gradle/wrapper/gradle-wrapper.jar
 remappedSrc/
 
