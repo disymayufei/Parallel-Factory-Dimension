@@ -3,7 +3,7 @@ loaderVersion="[4,)"
 license="GPL-3.0-only"
 [[mods]]
 modId="dimparallel_factory"
-version="1.7.0-neoforge.39"
+version="1.7.0-neoforge.46-orders.20"
 displayName="Parallel Factory Dimension"
 logoFile="dimparallel_factory-logo.png"
 logoBlur=false

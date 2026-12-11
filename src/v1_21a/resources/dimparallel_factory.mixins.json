@@ -81,6 +81,7 @@
     "SableTrackingDimensionMixin",
     "MinecraftServerDimensionsAccessor",
     "LevelMixin",
+    "PathNavigationRegionMixin",
     "MinecraftServerMixin",
     "ServerChunkCacheMixin",
     "ServerLevelMixin",

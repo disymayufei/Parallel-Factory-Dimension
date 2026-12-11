@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
     id 'net.neoforged.moddev' version '2.0.141'
 }
-version = '1.7.0-neoforge.39'
+version = '1.7.0-neoforge.46-orders.20'
 group = 'cn.disy920.dimparallel_factory'
 base { archivesName = project.name }
 java { toolchain.languageVersion = JavaLanguageVersion.of(21); withSourcesJar() }
