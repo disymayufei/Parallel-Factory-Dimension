@@ -1,5 +1,8 @@
 package cn.disy920.dimparallel_factory.factory.console;
 
+import cn.disy920.dimparallel_factory.core.FactoryPlayers;
+import cn.disy920.dimparallel_factory.factory.FactoryLevelData;
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 import cn.disy920.dimparallel_factory.factory.FactoryRegistry;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
@@ -38,6 +41,27 @@ public final class FactoryCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("factory")
             .requires(source -> cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.serverFeaturesEnabled())
+            .then(cn.disy920.dimparallel_factory.factory.FactoryPhysicsPolicy.command())
+            .then(Commands.literal("create-public")
+                .requires(source -> source.hasPermission(2))
+                .executes(context -> {
+                    var source = context.getSource();
+                    try {
+                        var service = FactoryRuntime.require(source.getServer());
+                        var key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(PublicFactory.ID));
+                        if (service.ownerOf(PublicFactory.ID).isEmpty() && source.getServer().getLevel(key) != null) {
+                            source.sendFailure(Component.literal("公共工厂维度 ID 已被其他世界占用。"));
+                            return 0;
+                        }
+                        boolean created = service.createPublic();
+                        source.sendSuccess(() -> Component.literal((created ? "已创建" : "已存在") + PublicFactory.NAME
+                            + "，所有玩家可从时空齿轮中选择进入。"), false);
+                        return 1;
+                    } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                        source.sendFailure(Component.literal("创建公共工厂失败 " + e.getMessage()));
+                        return 0;
+                    }
+                }))
             .then(Commands.literal("border")
                 .requires(source -> source.hasPermission(2))
                 .executes(context -> {
@@ -179,9 +203,9 @@ public final class FactoryCommands {
                 var service = FactoryRuntime.require(context.getSource().getServer());
                 String dimension = ResourceLocationArgument.getId(context, "dimension").toString();
                 UUID target = kind == 0 || kind == 3 ? null : resolvePlayer(context);
-                if (service.canManage(dimension, view.subject())) {
+                if (service.canManage(dimension, view.manager(dimension))) {
                     view.send(
-                        FactoryGuiSnapshot.create(service, dimension, view.subject(), target));
+                        FactoryGuiSnapshot.create(service, dimension, view.manager(dimension), target));
                 }
             }
         }
@@ -201,7 +225,7 @@ public final class FactoryCommands {
             if (owned.isEmpty()) { source.sendFailure(Component.literal("你尚未拥有工厂，请先使用时空齿轮。")); return 0; }
             dimension = owned.get();
         }
-        if (!service.canManage(dimension, view.subject())) {
+        if (!service.canManage(dimension, view.manager(dimension))) {
             source.sendFailure(Component.literal("你没有管理此工厂的权限。")); return 0;
         }
         UUID target = null;
@@ -220,7 +244,7 @@ public final class FactoryCommands {
             source.sendFailure(Component.literal("客户端未安装支持工厂权限界面的模组，请使用 /factory permission 或 /factory public。")); return 0;
         }
         view.send(
-            FactoryGuiSnapshot.create(service, dimension, view.subject(), target));
+            FactoryGuiSnapshot.create(service, dimension, view.manager(dimension), target));
         return 1;
     }
 
@@ -251,7 +275,8 @@ public final class FactoryCommands {
             source.sendFailure(Component.literal("该维度未登记为工厂。"));
             return 0;
         }
-        source.sendSuccess(() -> Component.literal("工厂 " + id + " 的主人：" + owner.get()), false);
+        source.sendSuccess(() -> Component.literal(PublicFactory.OWNER.equals(owner.get())
+            ? "公共工厂归服务器所有。" : "工厂 " + id + " 的主人：" + owner.get()), false);
         return 1;
     }
 
@@ -297,6 +322,21 @@ public final class FactoryCommands {
             id, stats.count(), stats.averageNanos() / 1_000_000.0, stats.p95Nanos() / 1_000_000.0,
             stats.maxNanos() / 1_000_000.0);
         source.sendSuccess(() -> Component.literal(text), false);
+        if (level.getLevelData() instanceof FactoryLevelData data) {
+            data.cadence().snapshot(System.nanoTime()).ifPresent(sample -> {
+                String mode = switch (sample.mode()) {
+                    case INDEPENDENT_PLAYERS -> "独立运行（有玩家）";
+                    case INDEPENDENT_EMPTY -> "独立运行（无人）";
+                    case JOINED_WORKER -> "工作线程（主线程逐刻等待）";
+                    case MAIN -> "主线程";
+                };
+                String speed = sample.ticksPerSecond().isPresent()
+                    ? String.format(java.util.Locale.ROOT, "%.1f TPS", sample.ticksPerSecond().getAsDouble()) : "采样中";
+                int pending = FactoryPlayers.pendingInputs(level);
+                source.sendSuccess(() -> Component.literal("上次调度 " + mode + " ｜ 近期实际模拟速度 " + speed
+                    + " ｜ 排队中的玩家操作 " + pending), false);
+            });
+        }
         FactoryTickMonitor.queueSnapshot(level).ifPresentOrElse(queue -> {
             String queueText = String.format(java.util.Locale.ROOT,
                 "线程池排队最近 %d 次：平均 %.2f ms，95%% 不超过 %.2f ms，最大 %.2f ms；不包含在上述 tick 耗时中。",
@@ -399,7 +439,7 @@ public final class FactoryCommands {
             service.invite(dimension.get(), owner.getUUID(), invited.getUUID());
             FactoryInbox.sync(invited);
             com.mojang.logging.LogUtils.getLogger().info("Factory {}: {} invited {}", dimension.get(), owner.getUUID(), invited.getUUID());
-        } catch (IOException | IllegalStateException | SecurityException e) {
+        } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException e) {
             source.sendFailure(Component.literal("邀请未保存：" + e.getMessage())); return 0;
         }
         invited.sendSystemMessage(Component.literal(owner.getName().getString() + " 邀请你共同经营 " + dimension.get() + "；输入 /factory accept " + dimension.get() + " 接受。"));
@@ -441,17 +481,17 @@ public final class FactoryCommands {
             if (FactoryAdmission.isAdmissionPermission(permission) && !allowed
                     && online != null && !online.hasPermissions(2)
                     && online.serverLevel().dimension().location().toString().equals(dimension.get())
-                    && !service.allowsStayAfterSet(dimension.get(), view.subject(), target, permission, false)
+                    && !service.allowsStayAfterSet(dimension.get(), view.manager(dimension.get()), target, permission, false)
                     && FactoryTravel.leave(online) != 1) {
                 source.sendFailure(Component.literal("该玩家仍在工厂，且无法安全返回；权限未更改。"));
                 return 0;
             }
-            service.setPermission(dimension.get(), view.subject(), target, permission, allowed);
+            service.setPermission(dimension.get(), view.manager(dimension.get()), target, permission, allowed);
             if (!allowed) {
                 FactoryProtection.closeMenusAfterChange(source.getServer(), dimension.get(), target);
             }
             com.mojang.logging.LogUtils.getLogger().info("Factory {}: {} set {} for {} to {}", dimension.get(), view.subject(), permission, target, allowed);
-        } catch (IOException | IllegalStateException | SecurityException e) {
+        } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException e) {
             source.sendFailure(Component.literal("权限未保存：" + e.getMessage())); return 0;
         }
         source.sendSuccess(() -> Component.literal(FactoryPermissions.isUnimplemented(permission)
@@ -476,7 +516,7 @@ public final class FactoryCommands {
         }
         try {
             if (FactoryAdmission.isAdmissionPermission(permission)) {
-                boolean remainsAllowed = service.allowsStayAfterClear(dimension.get(), view.subject(), target, permission);
+                boolean remainsAllowed = service.allowsStayAfterClear(dimension.get(), view.manager(dimension.get()), target, permission);
                 ServerPlayer online = source.getServer().getPlayerList().getPlayer(target);
                 if (online != null && !online.hasPermissions(2) && !remainsAllowed
                         && online.serverLevel().dimension().location().toString().equals(dimension.get())
@@ -485,10 +525,10 @@ public final class FactoryCommands {
                     return 0;
                 }
             }
-            service.clearPermission(dimension.get(), view.subject(), target, permission);
+            service.clearPermission(dimension.get(), view.manager(dimension.get()), target, permission);
             FactoryProtection.closeMenusAfterChange(source.getServer(), dimension.get(), target);
             com.mojang.logging.LogUtils.getLogger().info("Factory {}: {} cleared {} for {}", dimension.get(), view.subject(), permission, target);
-        } catch (IOException | IllegalStateException | SecurityException e) {
+        } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException e) {
             source.sendFailure(Component.literal("权限未保存：" + e.getMessage())); return 0;
         }
         source.sendSuccess(() -> Component.literal("已清除该玩家的单独设置，改为继承成员或公共权限。"), false);
@@ -519,9 +559,10 @@ public final class FactoryCommands {
             return 0;
         }
         try {
-            var decision = service.explain(dimension.get(), actor.getUUID(), target, permission);
+            var decision = service.explain(dimension.get(), viewer(context, actor).manager(dimension.get()), target, permission);
             var online = source.getServer().getPlayerList().getPlayer(target);
-            boolean bypass = !permission.equals("admin") && online != null && online.hasPermissions(2);
+            boolean bypass = online != null && online.hasPermissions(2)
+                && (PublicFactory.ID.equals(dimension.get()) ? !PublicFactory.fixed(permission) : !permission.equals("admin"));
             source.sendSuccess(() -> Component.literal("工厂 " + dimension.get() + " 中 " + target + " 的 " + permission
                 + "：" + (decision.allowed() || bypass ? "允许" : "拒绝") + "；来源："
                 + (bypass ? "在线服务器管理员绕过" : permissionSource(decision.source()))), false);
@@ -542,7 +583,7 @@ public final class FactoryCommands {
             return 0;
         }
         try {
-            var decision = service.explainPublic(dimension.get(), actor.getUUID(), permission);
+            var decision = service.explainPublic(dimension.get(), viewer(context, actor).manager(dimension.get()), permission);
             source.sendSuccess(() -> Component.literal("工厂 " + dimension.get() + " 的公共 " + permission + "："
                 + (decision.allowed() ? "允许" : "拒绝") + "；来源：" + permissionSource(decision.source())), false);
             return 1;
@@ -575,7 +616,7 @@ public final class FactoryCommands {
             }
             return owned;
         }
-        if (!service.canManage(dimension, viewer(context, actor).subject())) {
+        if (!service.canManage(dimension, viewer(context, actor).manager(dimension))) {
             context.getSource().sendFailure(Component.literal("你没有管理此工厂的权限。"));
             return java.util.Optional.empty();
         }
@@ -600,13 +641,14 @@ public final class FactoryCommands {
             return 0;
         }
         try {
-            boolean allowed = reset ? FactoryPermissions.defaultPublic(permission) : BoolArgumentType.getBool(context, "allowed");
+            boolean allowed = reset ? PublicFactory.defaultRule(service.ownerOf(dimension.get()).orElseThrow(), permission)
+                : BoolArgumentType.getBool(context, "allowed");
             if (FactoryAdmission.isAdmissionPermission(permission) && !allowed) {
                 for (ServerPlayer online : java.util.List.copyOf(source.getServer().getPlayerList().getPlayers())) {
                     if (online.hasPermissions(2) || !online.serverLevel().dimension().location().toString().equals(dimension.get())) {
                         continue;
                     }
-                    boolean remainsAllowed = service.allowsAfterPublicSet(dimension.get(), view.subject(), online.getUUID(), permission, false);
+                    boolean remainsAllowed = service.allowsAfterPublicSet(dimension.get(), view.manager(dimension.get()), online.getUUID(), permission, false);
                     if (!remainsAllowed && FactoryTravel.leave(online) != 1) {
                         source.sendFailure(Component.literal("有玩家无法安全返回；公共权限未更改，已返回的玩家可重新进入。"));
                         return 0;
@@ -614,15 +656,15 @@ public final class FactoryCommands {
                 }
             }
             if (reset) {
-                service.clearPublicPermission(dimension.get(), view.subject(), permission);
+                service.clearPublicPermission(dimension.get(), view.manager(dimension.get()), permission);
             } else {
-                service.setPublicPermission(dimension.get(), view.subject(), permission, allowed);
+                service.setPublicPermission(dimension.get(), view.manager(dimension.get()), permission, allowed);
             }
             if (!allowed && FactoryPermissions.individualPlayerPermissions().contains(permission)) {
                 FactoryProtection.closeMenusAfterChange(source.getServer(), dimension.get(), null);
             }
             com.mojang.logging.LogUtils.getLogger().info("Factory {}: {} set public {} to {}", dimension.get(), view.subject(), permission, allowed);
-        } catch (IOException | IllegalStateException | SecurityException e) {
+        } catch (IOException | IllegalStateException | IllegalArgumentException | SecurityException e) {
             source.sendFailure(Component.literal("公共权限未保存：" + e.getMessage())); return 0;
         }
         source.sendSuccess(() -> Component.literal(FactoryPermissions.isUnimplemented(permission)

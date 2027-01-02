@@ -27,6 +27,13 @@ public final class GaugeIsolationProbe {
     public static void evaluate(FactoryPanelBehaviour panel) throws InterruptedException {
         if (overlapTick < 0 || panel.getWorld().getServer().getTickCount() != overlapTick) { return; }
         if (!panel.getPos().equals(SINK.above())) { return; }
+        if ("gauge-isolation-coordinated".equals(System.getProperty("probe.mode"))) {
+            OrderProbe.check(panel.getClass() != FactoryPanelBehaviour.class, "expected an add-on panel");
+            OrderProbe.check(panel.getWorld().getServer().getRunningThread() == Thread.currentThread(),
+                "add-on gauge executed outside server thread");
+            evaluating.countDown();
+            return;
+        }
         OrderProbe.check(cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.getCurrentDimension() == panel.getWorld(),
             "local gauge executed outside owner");
         evaluating.countDown();
@@ -90,16 +97,21 @@ public final class GaugeIsolationProbe {
             OrderProbe.check(!left.network.equals(right.network), "separate logistics networks");
         }
         if (tick < 55) { return; }
-        boolean overlap = probe.mode.endsWith("parallel");
+        left = OrderProbe.currentPanel(left);
+        right = OrderProbe.currentPanel(right);
+        boolean overlap = probe.mode.endsWith("parallel") || probe.mode.endsWith("coordinated");
         if (tick == 55) {
             left.count = 1;
+            left.panelBE().setChanged();
             if (overlap) {
                 right.count = 1;
+                right.panelBE().setChanged();
                 overlapTick = 60;
             }
         }
         if (!overlap && OrderProbe.diskPaused && !enabledRight) {
             right.count = 1;
+            right.panelBE().setChanged();
             enabledRight = true;
             blockedSince = tick;
         }

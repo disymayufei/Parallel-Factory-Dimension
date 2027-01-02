@@ -14,11 +14,19 @@ package cn.disy920.dimparallel_factory.mixin;
 import cn.disy920.dimparallel_factory.config.DimParallelConfig;
 import cn.disy920.dimparallel_factory.core.DimensionSelection;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
+import cn.disy920.dimparallel_factory.core.FactoryPlayers;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import net.minecraft.server.level.ServerChunkCache;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryTickMonitor;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import net.minecraft.CrashReport;
 import net.minecraft.ReportedException;
@@ -41,6 +49,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -99,6 +108,38 @@ public abstract class MinecraftServerMixin {
 	@Final
 	private ServerConnectionListener connection;
 
+	@WrapMethod(method = "reloadResources")
+	private CompletableFuture<Void> dimparallel_factory$reloadResources(Collection<String> packs,
+			Operation<CompletableFuture<Void>> reload) {
+		return IndependentFactories.reloadResources((MinecraftServer)(Object)this, packs, () -> reload.call(packs));
+	}
+
+	@Inject(method = "tickServer", at = @At("HEAD"))
+	private void dimparallel_factory$collectWorlds(BooleanSupplier haveTime, CallbackInfo ci) {
+		IndependentFactories.begin((MinecraftServer)(Object)this);
+	}
+
+	@Inject(method = "tickServer", at = @At("RETURN"))
+	private void dimparallel_factory$dispatchWorlds(BooleanSupplier haveTime, CallbackInfo ci) {
+		IndependentFactories.dispatch((MinecraftServer)(Object)this, this::dimparallel_factory$recordWorldTime);
+	}
+
+	@ModifyArg(method = "waitUntilNextTick", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/server/MinecraftServer;managedBlock(Ljava/util/function/BooleanSupplier;)V"), index = 0)
+	private BooleanSupplier dimparallel_factory$resumeOverdueWorlds(BooleanSupplier finished) {
+		return IndependentFactories.idleCheck((MinecraftServer)(Object)this, finished);
+	}
+
+	// pollTaskInternal also runs between ticks and during managedBlock. Only the world owner may pump this queue.
+	@WrapOperation(method = "pollTaskInternal", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/server/level/ServerChunkCache;pollTask()Z"))
+	private boolean dimparallel_factory$pollIdleWorld(ServerChunkCache chunks, Operation<Boolean> poll) {
+		if (chunks.getLevel() instanceof ServerLevel level && !IndependentFactories.mayPoll(level)) {
+			return false;
+		}
+		return poll.call(chunks);
+	}
+
 	@Inject(method = "getMaxChainedNeighborUpdates", at = @At("HEAD"), cancellable = true)
 	private void dimparallel_factory$overrideChainLimit(final CallbackInfoReturnable<Integer> cir) {
 		if (DimensionTickCoordinator.isEnabled()) {
@@ -136,7 +177,8 @@ public abstract class MinecraftServerMixin {
 				}
 			}
 
-			List<ServerLevel> otherDimensions = DimensionSelection.secondary(levels, overworld);
+			List<ServerLevel> otherDimensions = IndependentFactories.select((MinecraftServer)(Object)this,
+				DimensionSelection.secondary(levels, overworld));
 
 			if (overworld != null) {
 				final ServerLevel mainThreadLevel = overworld;
@@ -164,6 +206,7 @@ public abstract class MinecraftServerMixin {
 				}
 			}
 
+			IndependentFactories.beforePortals((MinecraftServer)(Object)this);
 			DimensionTickCoordinator.drainPortals();
 		} else {
 			for (ServerLevel level : levels) {
@@ -184,11 +227,15 @@ public abstract class MinecraftServerMixin {
 		}
 
 		// 原版每 20 刻在维度循环中广播一次维度时间。替换该循环后仍需显式同步，否则客户端只会从登录或重生时收到的时间自行推算，逐渐产生偏差。
-		// 这里等所有维度工作线程结束后再发送，因为 ServerCommonPacketListenerImpl 在服务器主线程以外会逐包刷新。
+		// 正在后台更新的有人工厂在交还维度时再发送时间包。
 		if (this.tickCount % 20 == 0) {
 			profiler.push("timeSync");
 			for (ServerLevel level : levels) {
-				this.synchronizeTime(level);
+				if (!IndependentFactories.busy(level)) {
+					this.synchronizeTime(level);
+				} else if (FactoryPlayers.enabled()) {
+					FactoryPlayers.deferTime(level, () -> this.synchronizeTime(level));
+				}
 			}
 			profiler.pop();
 		}
@@ -209,7 +256,9 @@ public abstract class MinecraftServerMixin {
 
 		profiler.popPush("send chunks");
 		for (ServerPlayer player : this.getPlayerList().getPlayers()) {
-			player.connection.chunkSender.sendNextChunks(player);
+			if (!FactoryPlayers.handlesConnection(player.connection)) {
+				player.connection.chunkSender.sendNextChunks(player);
+			}
 			player.connection.resumeFlushing();
 		}
 

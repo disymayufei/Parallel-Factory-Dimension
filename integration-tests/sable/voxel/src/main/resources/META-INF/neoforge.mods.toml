@@ -1,0 +1,8 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0-only"
+[[mods]]
+modId="voxel_probe"
+version="1"
+[[mixins]]
+config="voxel_probe.mixins.json"

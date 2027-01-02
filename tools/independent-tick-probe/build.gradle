@@ -1,0 +1,27 @@
+plugins { id 'java'; id 'net.neoforged.moddev' version '2.0.141' }
+java { toolchain.languageVersion=JavaLanguageVersion.of(21) }
+def dir=providers.gradleProperty('probeDir').getOrElse('trial')
+if (!(dir ==~ /[a-zA-Z0-9_-]+/)) { throw new GradleException("Use a local test directory") }
+neoForge {
+    version='21.1.234'
+    runs { server {
+        server()
+        programArgument '--nogui'
+        gameDirectory = file(dir)
+        systemProperty 'clock.probe', 'disposable'
+        systemProperty 'clock.mode', providers.gradleProperty('probeMode').getOrElse('both')
+    } }
+    mods { clock_probe { sourceSet sourceSets.main } }
+}
+dependencies {
+    compileOnly fileTree(dir+'/mods')
+    fileTree(dir+'/mods').matching { include 'create-1*.jar' }.each { create ->
+        compileOnly files(zipTree(create).matching { include 'META-INF/jarjar/*.jar' })
+    }
+    fileTree(dir+'/mods').matching { include 'sable-neoforge-*.jar' }.each { sable ->
+        compileOnly files(zipTree(sable).matching {
+            include 'META-INF/jarjar/sable-companion-*.jar', 'META-INF/jarjar/veil-neoforge-*.jar'
+        })
+    }
+}
+tasks.named("jar") { enabled=false }

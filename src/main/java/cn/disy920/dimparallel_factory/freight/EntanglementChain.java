@@ -18,7 +18,10 @@ public final class EntanglementChain extends Item {
         if (context.getPlayer() instanceof ServerPlayer player) {
             var network = terminal.network();
             String result = network == null ? FreightNetwork.unavailableReason() : network.useChain(player, context.getItemInHand(), terminal);
-            player.displayClientMessage(Component.translatable("dimparallel_factory.freight." + result), true);
+            String key = "dimparallel_factory.freight." + result;
+            player.displayClientMessage("same_dimension".equals(result)
+                ? Component.translatableWithFallback(key, "发送终端和接收终端必须位于不同维度。")
+                : Component.translatable(key), true);
         }
         return InteractionResult.sidedSuccess(context.getLevel().isClientSide);
     }

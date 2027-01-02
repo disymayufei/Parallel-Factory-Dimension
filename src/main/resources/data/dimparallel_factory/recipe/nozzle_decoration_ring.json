@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "neoforge:conditions": [{ "type": "neoforge:mod_loaded", "modid": "createpropulsion" }],
+  "category": "equipment",
+  "pattern": [" B ", "Z Z", " B "],
+  "key": {
+    "B": { "item": "create:brass_sheet" },
+    "Z": { "item": "create:zinc_ingot" }
+  },
+  "result": { "id": "dimparallel_factory:nozzle_decoration_ring" }
+}

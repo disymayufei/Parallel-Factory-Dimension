@@ -12,10 +12,16 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.FactoryPlayers;
+import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.PacketSendListener;
+import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 维度工作线程的数据包批量发送（1.20.2 至 1.21.5，使用 {@code PacketSendListener} 的版本）。
@@ -28,6 +34,22 @@ import org.spongepowered.asm.mixin.injection.ModifyArg;
  */
 @Mixin(ServerCommonPacketListenerImpl.class)
 public abstract class ServerConnectionListenerMixin {
+	@Inject(method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V",
+		at = @At("HEAD"), cancellable = true)
+	private void dimparallel_factory$publishPacket(Packet<?> packet, PacketSendListener callback, CallbackInfo ci) {
+		if (FactoryPlayers.deferSend((ServerCommonPacketListenerImpl)(Object)this, packet, callback)) {
+			ci.cancel();
+		}
+	}
+
+	@Inject(method = "disconnect(Lnet/minecraft/network/DisconnectionDetails;)V", at = @At("HEAD"), cancellable = true)
+	private void dimparallel_factory$disconnectOnOwner(DisconnectionDetails reason, CallbackInfo ci) {
+		var listener = (ServerCommonPacketListenerImpl)(Object)this;
+		if (FactoryPlayers.deferDisconnect(listener, () -> listener.disconnect(reason))) {
+			ci.cancel();
+		}
+	}
+
 	@ModifyArg(
 		method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V",
 		at = @At(

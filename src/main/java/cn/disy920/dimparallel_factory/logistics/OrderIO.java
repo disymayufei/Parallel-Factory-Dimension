@@ -14,34 +14,56 @@ final class OrderIO implements AutoCloseable {
     interface Task<T> { T run(CreateOrderJournal journal) throws IOException; }
 
     private final CreateOrderJournal journal;
+    final OrderDispatch dispatch;
     private final ExecutorService writer = Executors.newSingleThreadExecutor(Thread.ofPlatform()
         .daemon().name("Factory order storage").factory());
     private final ConcurrentLinkedQueue<Runnable> completions = new ConcurrentLinkedQueue<>();
-    // Each waiting pulse already holds one of the server's outstanding order permits.
-    private record Pulse(Task<CompoundTag> write, Consumer<CompoundTag> done) {}
+    private record Pulse(CompoundTag data, Consumer<CompoundTag> done) {}
     private final ConcurrentLinkedQueue<Pulse> pulses = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger playerWrites = new AtomicInteger();
+    private int pulseWrites;
+    private boolean expiring;
+    private long tick;
+    private boolean closing;
     private final ExecutorService shipments = Executors.newFixedThreadPool(4, Thread.ofPlatform()
         .daemon().name("Factory shipment storage ", 0).factory());
     private final AtomicInteger outstanding = new AtomicInteger();
     private volatile boolean failed;
 
-    OrderIO(CreateOrderJournal journal) { this.journal = journal; }
+    OrderIO(CreateOrderJournal journal) {
+        this.journal = journal;
+        this.dispatch = new OrderDispatch(journal.pendingOrders());
+    }
     private static final int MAX_PENDING = 64;
     boolean busy() { return outstanding.get() >= MAX_PENDING; }
 
-    boolean enqueueOrder(CompoundTag data, Consumer<CompoundTag> done) {
-        Task<CompoundTag> write = j -> j.get(j.enqueue(data));
-        if (data.getBoolean("redstone")) {
-            pulses.add(new Pulse(write, done));
-            return true;
+    synchronized boolean enqueueOrder(CompoundTag data, Consumer<CompoundTag> done) {
+        if (closing || failed || data.contains("state") || data.contains("id") || data.contains("gauge")
+                || data.contains("contents") || !dispatch.acquire(data)) { return false; }
+        boolean accepted = false;
+        try {
+            Consumer<CompoundTag> receive = record -> {
+                dispatch.accepted(record);
+                done.accept(record);
+            };
+            if (data.getBoolean("redstone")) {
+                accepted = pulses.add(new Pulse(data, receive));
+            } else {
+                accepted = trySubmit(j -> j.get(j.enqueue(data)), receive);
+            }
+            return accepted;
+        } finally {
+            if (!accepted) { dispatch.rejected(data); }
         }
-        return trySubmit(write, done);
     }
 
     <T> boolean trySubmit(Task<T> work, Consumer<T> done) {
-        int previous = outstanding.getAndUpdate(n -> n < MAX_PENDING ? n + 1 : n);
+        int previous = playerWrites.getAndUpdate(n -> n < MAX_PENDING ? n + 1 : n);
         if (previous >= MAX_PENDING) { return false; }
-        schedule(writer, work, done);
+        submit(work, value -> {
+            playerWrites.decrementAndGet();
+            done.accept(value);
+        });
         return true;
     }
 
@@ -81,6 +103,8 @@ final class OrderIO implements AutoCloseable {
     }
 
     void drain() {
+        tick++;
+        dispatch.advance();
         // A slow disk can release many receipts at once. Keep callback work bounded per tick.
         for (int i = 0; i < 16; i++) {
             Runnable callback = completions.poll();
@@ -88,20 +112,38 @@ final class OrderIO implements AutoCloseable {
             if (callback == null) { break; }
             callback.run();
         }
-        // Only the server thread consumes pulses. Remove each pulse after the writer accepts it.
-        Pulse pulse;
-        while ((pulse = pulses.peek()) != null && trySubmit(pulse.write(), pulse.done())) {
-            pulses.remove();
+        // Bound the pulse backlog in the writer independently of player admissions.
+        long now = tick;
+        while (pulseWrites < 8 && !pulses.isEmpty()) {
+            var pulse = pulses.remove();
+            pulseWrites++;
+            submit(j -> j.get(pulse.data().contains("owner") ? j.enqueue(pulse.data()) : j.enqueuePulse(pulse.data(), now)), record -> {
+                pulseWrites--;
+                pulse.done().accept(record);
+            });
+        }
+        if (!expiring && now % 20 == 0) {
+            expiring = true;
+            submit(j -> { j.persistPulses(now - 20); return true; }, ignored -> expiring = false);
         }
     }
 
     @Override public void close() {
+        synchronized (this) { closing = true; }
         // Level ticks have stopped. Persist remaining accepted pulses for recovery at next startup.
         Pulse pulse;
         while ((pulse = pulses.poll()) != null) {
-            submit(pulse.write(), pulse.done());
+            var data = pulse.data();
+            submit(j -> j.enqueue(data), ignored -> {});
         }
         writer.close();
         shipments.close();
+        if (!failed) {
+            try {
+                journal.persistPulses(Long.MAX_VALUE);
+            } catch (IOException error) {
+                CreateOrders.suspend(error);
+            }
+        }
     }
 }

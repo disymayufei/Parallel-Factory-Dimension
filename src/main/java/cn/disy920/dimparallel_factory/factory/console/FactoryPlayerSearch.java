@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.console;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
 
 import java.util.*;
@@ -23,6 +24,9 @@ public record FactoryPlayerSearch(String query, List<Person> matches) implements
     public Type<FactoryPlayerSearch> type() { return TYPE; }
 
     static boolean known(MinecraftServer server, UUID id) {
+        if (PublicFactory.OWNER.equals(id)) {
+            return false;
+        }
         return server.getPlayerList().getPlayer(id) != null || UsernameCache.getLastKnownUsername(id) != null
             || FactoryRuntime.require(server).ownedBy(id).isPresent()
             || server.getProfileCache() != null && server.getProfileCache().get(id).isPresent();
@@ -34,6 +38,7 @@ public record FactoryPlayerSearch(String query, List<Person> matches) implements
         for (var id : service.dimensions()) service.ownerOf(id).ifPresent(owner ->
             names.computeIfAbsent(owner, uuid -> FactoryDisplayName.playerName(server, uuid)));
         server.getPlayerList().getPlayers().forEach(p -> names.put(p.getUUID(), p.getGameProfile().getName()));
+        names.remove(PublicFactory.OWNER);
         return names;
     }
 

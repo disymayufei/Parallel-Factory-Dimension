@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.mixin;
 
+import cn.disy920.dimparallel_factory.factory.FactoryLevelData;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryHeatControl;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
@@ -14,6 +15,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerLevel.class)
 abstract class FactoryLevelFreezeMixin {
+    // 原版只在正常模拟时调用 tickTime，随后才执行方块和流体计划刻。
+    // 工厂构造参数 tickTime 保持 false，避免在这里重复执行主世界的 /schedule。
+    @Inject(method = "tickTime", at = @At("HEAD"))
+    private void dimparallel_factory$advanceFactoryTime(CallbackInfo ci) {
+        if (((ServerLevel) (Object) this).getLevelData() instanceof FactoryLevelData data) {
+            data.advanceSimulation();
+        }
+    }
+
     @ModifyReturnValue(method = "tickRateManager", at = @At("RETURN"))
     private TickRateManager dimparallel_factory$factoryClock(TickRateManager vanilla) {
         return FactoryHeatControl.clock((ServerLevel) (Object) this, vanilla);

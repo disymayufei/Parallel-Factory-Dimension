@@ -10,6 +10,10 @@ final class FactoryPressureStreak {
     private boolean high, fulfilled;
     private long since, retryAfter;
 
+    boolean nextSample(long activeTime, long cost) {
+        return due(lastTick + 1, activeTime, cost);
+    }
+
     boolean due(int tick, long activeTime, long cost) {
         boolean consecutive = high && tick == lastTick + 1;
         lastTick = tick;

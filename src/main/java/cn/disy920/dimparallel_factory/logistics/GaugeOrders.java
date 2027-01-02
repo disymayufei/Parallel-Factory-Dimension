@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 
 /** One panel evaluates all ingredient networks against live inventories after the workers join. */
 public final class GaugeOrders {
@@ -52,7 +53,9 @@ public final class GaugeOrders {
     public static boolean shouldDefer() { return !runningDeferred.get(); }
     public static boolean evaluatingLocally() { return localPlans.get() != null; }
     public static void defer(FactoryPanelBehaviour panel) {
-        if (CreateOrders.processing()) { deferred.add(panel); }
+        if (CreateOrders.processing()) {
+            IndependentFactories.publishForPost(() -> deferred.add(panel));
+        }
     }
     static void clear() { deferred.clear(); afterCommit.clear(); current.remove(); }
 
@@ -79,7 +82,8 @@ public final class GaugeOrders {
                 }
             })));
         } finally {
-            java.util.concurrent.CompletableFuture.allOf(futures.toArray(java.util.concurrent.CompletableFuture[]::new)).join();
+            IndependentFactories.await(java.util.concurrent.CompletableFuture.allOf(futures.toArray(java.util.concurrent.CompletableFuture[]::new)));
+            batches.keySet().forEach(IndependentFactories::acquire);
         }
         PackingInbox.applyReceipts();
         for (var future : futures) {

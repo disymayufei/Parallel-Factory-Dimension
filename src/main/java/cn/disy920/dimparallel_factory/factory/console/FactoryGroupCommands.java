@@ -86,7 +86,7 @@ final class FactoryGroupCommands {
             return 0;
         }
         String id = dimension.get(), name = name(c);
-        UUID manager = FactoryCommands.viewer(c, actor).subject();
+        UUID manager = FactoryCommands.viewer(c, actor).manager(dimension.get());
         try {
             Consumer<FactoryRegistry> change = switch (action) {
                 case CREATE -> r -> r.createGroup(id, manager, name);

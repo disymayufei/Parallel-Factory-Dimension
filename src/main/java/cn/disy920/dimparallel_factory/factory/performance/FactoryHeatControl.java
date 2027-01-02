@@ -36,18 +36,17 @@ public final class FactoryHeatControl {
 
     private static final class Frame {
         final FactoryHeat heat;
-        final int phase;
+        int round;
         final TickRateManager paused = new TickRateManager() {
             @Override
             public boolean isEntityFrozen(Entity entity) { return !(entity instanceof Player); }
         };
         volatile boolean allowed = true;
-        int lastTick;
         long lastSample;
 
         Frame(boolean locked, int phase) {
             heat = new FactoryHeat(locked);
-            this.phase = phase;
+            this.round = phase;
             paused.setFrozen(true);
             paused.tick();
         }
@@ -63,12 +62,9 @@ public final class FactoryHeatControl {
             return;
         }
         int divisor = frame.heat.stage().divisor;
-        int tick=level.getServer().getTickCount();
-        if (tick != frame.lastTick+1) {
-            frame.heat.interrupt();
-        }
-        frame.lastTick=tick;
-        frame.allowed = divisor > 0 && Math.floorMod(tick+frame.phase,divisor)==0;
+        // 每次调度都计一轮，包括降频跳过的轮次。按主世界刻取模会让慢工厂一直错过运行机会。
+        frame.round++;
+        frame.allowed = divisor > 0 && Math.floorMod(frame.round, divisor) == 0;
         if (!frame.allowed) {
             frame.paused.setTickRate(level.getServer().tickRateManager().tickrate());
         }
@@ -102,6 +98,9 @@ public final class FactoryHeatControl {
 
     static void finish(ServerLevel level, long now, long cost, boolean running) {
         var frame = LEVELS.get(level);
+        if (frame == null || frame.heat.stage().recordsCost(running, frame.allowed)) {
+            FactoryTickMonitor.recordCost(level, cost);
+        }
         if (frame == null) {
             return;
         }
@@ -130,9 +129,13 @@ public final class FactoryHeatControl {
         UUID owner = service.ownerOf(id).orElseThrow();
         String ownerName = FactoryDisplayName.playerName(server, owner);
         String suffix = service.suffix(id);
+        String detail = after == FactoryHeat.Stage.LOCKED ? frame.heat.lockDetail() : after.label;
+        if (after == FactoryHeat.Stage.LOCKED) {
+            com.mojang.logging.LogUtils.getLogger().warn("[factory-heat] {} 已冻结，{}", id, detail);
+        }
         for (var player : server.getPlayerList().getPlayers()) {
             if (service.canManage(id, player.getUUID()) || player.serverLevel() == level) {
-                player.sendSystemMessage(notice(after, player.getUUID(), owner, ownerName, suffix, after.label));
+                player.sendSystemMessage(notice(after, player.getUUID(), owner, ownerName, suffix, detail));
             }
         }
     }
@@ -145,7 +148,8 @@ public final class FactoryHeatControl {
             case WARN -> Component.literal(prefix + "负载高，持续超限将限速").withStyle(ChatFormatting.YELLOW);
             case HALF -> Component.literal(prefix + "负载过高，已限速处理").withStyle(ChatFormatting.GOLD);
             case LOW -> Component.literal(prefix + "负载极高，已限速处理").withStyle(ChatFormatting.RED);
-            case LOCKED -> Component.literal(prefix + "负载极高，已暂时冻结").withStyle(ChatFormatting.RED);
+            case LOCKED -> Component.literal(prefix + "负载极高，已暂时冻结" +
+                (stage.label.equals(detail) ? "" : "（" + detail + "）")).withStyle(ChatFormatting.RED);
             case NORMAL -> Component.literal(factory + "负载已恢复正常").withStyle(ChatFormatting.GREEN);
             case TEST_LOW, TEST_HALF, TEST_FULL -> Component.literal(factory + " · " + detail).withStyle(ChatFormatting.YELLOW);
         };
@@ -216,11 +220,15 @@ public final class FactoryHeatControl {
         }
         var key=net.minecraft.resources.ResourceKey.create(Registries.DIMENSION,ResourceLocation.parse(id));
         var level=server.getLevel(key);
+        if (level != null) {
+            cn.disy920.dimparallel_factory.core.IndependentFactories.acquire(level);
+        }
         var frame=level==null ? null : LEVELS.get(level);
         if (frame==null || FactoryRuntime.loader(server).isClosing(key)) {
             throw new IllegalStateException("请先进入工厂检修，再申请试运行");
         }
         frame.heat.startTrial();
+        FactoryTickMonitor.resetSamples(level);
     }
 
     static void forget(ServerLevel level) { LEVELS.remove(level); }

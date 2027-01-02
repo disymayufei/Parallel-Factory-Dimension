@@ -1,6 +1,8 @@
 package cn.disy920.dimparallel_factory.logistics;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
+import cn.disy920.dimparallel_factory.factory.FactoryLevelData;
 import cn.disy920.dimparallel_factory.freight.CreateOrderJournal;
 import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.logistics.BigItemStack;
@@ -42,9 +44,6 @@ public final class CreateOrders {
     private record GaugePermit(UUID id, CompoundTag request, int expires) {}
     private static final Map<String, GaugePermit> permits = new HashMap<>();
     private static int preparingGauges;
-    private static final Set<UUID> playerOrders = new HashSet<>();
-    private static java.util.concurrent.Semaphore admission;
-    private static boolean polling;
     private static final ArrayDeque<OrderCheckpoint> checkpoints = new ArrayDeque<>();
     private static final Map<UUID, Footprint> withdrawals = new HashMap<>();
     private static final int MAX_WITHDRAWALS = 64;
@@ -53,15 +52,17 @@ public final class CreateOrders {
     private static final List<Packed> completedOrders = new ArrayList<>();
     private static final Map<UUID,Integer> refreshUntil = new HashMap<>();
     private static final Set<UUID> requestedSnapshots = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<UUID> pendingRefresh = new HashSet<>();
+    private static final ArrayDeque<CompoundTag> deviceResults = new ArrayDeque<>();
     private static volatile Map<UUID, InventorySummary> snapshots = Map.of();
 
     @SubscribeEvent
     public void start(ServerStartedEvent event) throws IOException {
         if (DimensionTickCoordinator.serverFeaturesEnabled()) {
             var recovered = new CreateOrderJournal(event.getServer().getWorldPath(LevelResource.ROOT)
-                .resolve("data/dimparallel_factory_create_orders"));
+                .resolve("data/dimparallel_factory_create_orders"),
+                cn.disy920.dimparallel_factory.config.DimParallelConfig.factoryRedstoneMemoryOrders);
             blockedGauges.addAll(recovered.blockedGauges());
-            playerOrders.addAll(recovered.waitingPlayerOrders());
             for (var record : recovered.pendingCheckpoints()) {
                 var footprint = new Footprint();
                 footprint.opaque = record.getCompound("contents").getBoolean("untrackedInputs");
@@ -71,7 +72,6 @@ public final class CreateOrders {
                 }
                 withdrawals.put(record.getUUID("id"), footprint);
             }
-            admission = new java.util.concurrent.Semaphore(512 - playerOrders.size());
             io = new OrderIO(recovered);
         }
     }
@@ -84,11 +84,9 @@ public final class CreateOrders {
         blockedGauges.clear();
         permits.clear();
         preparingGauges = 0;
-        playerOrders.clear();
         activeData.clear();
         checkpoints.clear();
         withdrawals.clear();
-        polling = false;
         storageFailed = false;
         refreshUntil.clear();
         completedOrders.clear();
@@ -96,6 +94,8 @@ public final class CreateOrders {
         GaugeOrders.clear();
         snapshots = Map.of();
         requestedSnapshots.clear();
+        pendingRefresh.clear();
+        deviceResults.clear();
     }
 
     public static boolean active() { return io != null; }
@@ -125,7 +125,8 @@ public final class CreateOrders {
         if (level == null || order.isEmpty()) {
             return false;
         }
-        if (storageFailed) {
+        var writer = io;
+        if (writer == null || storageFailed) {
             if (player != null) { player.sendSystemMessage(Component.literal("订单存储暂停，请联系管理员。")); }
             return false;
         }
@@ -143,25 +144,15 @@ public final class CreateOrders {
         data.putString("address", address);
         try {
             data.put("request", PackageOrderWithCrafts.CODEC.encodeStart(level.registryAccess().createSerializationContext(NbtOps.INSTANCE), order).getOrThrow());
-            if (!admission.tryAcquire()) {
-                if (player != null) { player.sendSystemMessage(Component.literal("物流订单队列已满，请稍后重试。")); }
-                return false;
-            }
-            boolean queued = false;
-            try {
-                queued = io.enqueueOrder(data, record -> {
-                    playerOrders.add(record.getUUID("id"));
-                    if (record.hasUUID("owner")) {
-                        var online = level.getServer().getPlayerList().getPlayer(record.getUUID("owner"));
-                        if (online != null) { online.sendSystemMessage(message(record)); }
-                    }
-                });
-            } finally {
-                if (!queued) {
-                    admission.release();
+            boolean queued = writer.enqueueOrder(data, record -> {
+                if (record.hasUUID("owner")) {
+                    var online = level.getServer().getPlayerList().getPlayer(record.getUUID("owner"));
+                    if (online != null) { online.sendSystemMessage(message(record)); }
                 }
+            });
+            if (!queued && player != null) {
+                player.sendSystemMessage(Component.literal("物流订单队列已满或存盘繁忙，请稍后重试。"));
             }
-            if (!queued && player != null) { player.sendSystemMessage(Component.literal("物流存盘繁忙，请稍后重试。")); }
             return queued;
         } catch (RuntimeException error) {
             LogUtils.getLogger().error("Could not accept Create logistics order", error);
@@ -246,7 +237,23 @@ public final class CreateOrders {
                 recent.forEach(order -> p.sendSystemMessage(message(order)));
             });
             return 1;
-        }).then(Commands.literal("review").requires(src -> src.hasPermission(2)).executes(ctx -> {
+        }).then(Commands.literal("queue").requires(src -> src.hasPermission(2)).executes(ctx -> {
+            var writer = io;
+            if (writer == null) { return 0; }
+            var source = ctx.getSource();
+            var server = source.getServer();
+            Runnable show = () -> {
+                if (io != writer) { return; }
+                if (storageFailed) { source.sendFailure(Component.literal("订单存储已暂停，以下为暂停时的队列。")); }
+                for (var line : writer.dispatch.summary()) {
+                    source.sendSuccess(() -> Component.literal(line), false);
+                }
+            };
+            // Command blocks can run on a level worker which reports isSameThread() as true.
+            if (Thread.currentThread() == server.getRunningThread()) { show.run(); }
+            else { server.tell(new net.minecraft.server.TickTask(server.getTickCount(), show)); }
+            return 1;
+        })).then(Commands.literal("review").requires(src -> src.hasPermission(2)).executes(ctx -> {
             if (!active() || io.busy()) { return 0; }
             io.submit(j -> j.recent(null, true), records -> {
                 records.forEach(order -> ctx.getSource().sendSuccess(() -> message(order), false));
@@ -269,7 +276,7 @@ public final class CreateOrders {
                         ctx.getSource().sendFailure(Component.literal("只能结清待核对订单。"));
                         return;
                     }
-                    notifyResult(ctx.getSource().getServer(), "closed", record);
+                    notifyResult(ctx.getSource().getServer(), record);
                     ctx.getSource().sendSuccess(() -> message(record), true);
                 });
                 return 1;
@@ -313,26 +320,35 @@ public final class CreateOrders {
                 blockedGauges.remove(record.getString("gauge"));
                 GaugeOrders.completed(id, state);
             }
-            notifyResult(server, state, record);
+            notifyResult(server, record);
         });
     }
 
-    private static void notifyResult(MinecraftServer server, String state, CompoundTag record) {
-        if (playerOrders.remove(record.getUUID("id"))) { admission.release(); }
+    private static void notifyResult(MinecraftServer server, CompoundTag record) {
+        io.dispatch.finished(record.getUUID("id"));
         if (record.getBoolean("redstone")) {
-            var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(record.getString("level"))));
-            var pos = BlockPos.of(record.getLong("pos"));
-            if (level != null && level.hasChunkAt(pos) && level.getBlockEntity(pos) instanceof RedstoneRequesterBlockEntity device
-                    && device.behaviour.freqId.equals(record.getUUID("network"))) {
-                boolean success = state.equals("packed") || state.equals("partial") && !record.getBoolean("requireAll");
-                device.lastRequestSucceeded = success;
-                device.notifyUpdate();
-                CatnipServices.NETWORK.sendToClientsAround(level, pos, 32, new RedstoneRequesterEffectPacket(pos, success));
-            }
+            updateDevice(server, record);
         }
         if (record.hasUUID("owner")) {
             var player = server.getPlayerList().getPlayer(record.getUUID("owner"));
             if (player != null) { player.sendSystemMessage(message(record)); }
+        }
+    }
+
+    private static void updateDevice(MinecraftServer server, CompoundTag record) {
+        var level = readLevel(server, record);
+        if (level != null && IndependentFactories.deferWhileBusy(level)) {
+            deviceResults.addLast(record);
+            return;
+        }
+        var pos = BlockPos.of(record.getLong("pos"));
+        if (level != null && level.hasChunkAt(pos) && level.getBlockEntity(pos) instanceof RedstoneRequesterBlockEntity device
+                && device.behaviour.freqId.equals(record.getUUID("network"))) {
+            String state = record.getString("state");
+            boolean success = state.equals("packed") || state.equals("partial") && !record.getBoolean("requireAll");
+            device.lastRequestSucceeded = success;
+            device.notifyUpdate();
+            CatnipServices.NETWORK.sendToClientsAround(level, pos, 32, new RedstoneRequesterEffectPacket(pos, success));
         }
     }
 
@@ -392,6 +408,10 @@ public final class CreateOrders {
         }
         UUID network = data.getUUID("network");
         var level = server.getLevel(ResourceKey.create(Registries.DIMENSION, ResourceLocation.parse(data.getString("level"))));
+        if (level != null && IndependentFactories.deferNetwork(network, level)) {
+            defer(id, OrderDispatch.Delay.WORLD);
+            return null;
+        }
         var pos = BlockPos.of(data.getLong("pos"));
         if (level == null || !level.hasChunkAt(pos)) {
             defer(id);
@@ -402,7 +422,17 @@ public final class CreateOrders {
             finish(server, id, "review", "原终端已拆除或更换网络", null);
             return null;
         }
-        if (LogisticallyLinkedBehaviour.getAllPresent(network, true).isEmpty()) {
+        var visible = LogisticallyLinkedBehaviour.getAllPresent(network, true);
+        // Create's lazyTick also advertises consumers, including the requester itself.
+        // A network with just these entries cannot supply anything yet.
+        if (data.getBoolean("redstone") && IndependentFactories.enabled() && data.getString("state").equals("queued")
+                && level.getLevelData() instanceof FactoryLevelData factory && factory.starting(server.getTickCount())
+                && visible.stream().allMatch(link -> link.blockEntity instanceof StockCheckingBlockEntity)) {
+            // Keep the durable ID without reserving or extracting any stock.
+            defer(id, OrderDispatch.Delay.STARTUP);
+            return null;
+        }
+        if (visible.isEmpty()) {
             if (data.getBoolean("redstone")) {
                 finish(server, id, "short", "当前没有可用供货端", null);
             } else {
@@ -429,7 +459,14 @@ public final class CreateOrders {
             finish(server, id, "short", "当前库存不足", null);
             return null;
         }
+        var packagers = Set.copyOf(plans.keySet());
         if (!data.getString("state").equals("packing")) {
+            // Claim the actual input set before fencing. Two requesters can target the same
+            // last free package slot. Only its owner may enter packing while the write is pending.
+            if (!reserve(id, null, null, packagers)) {
+                defer(id);
+                return null;
+            }
             io.shipment(j -> {
                 j.transition(id, "packing", "", null);
                 return j.get(id);
@@ -439,7 +476,9 @@ public final class CreateOrders {
             });
             return null;
         }
-        var packagers = Set.copyOf(plans.keySet());
+        // The plan may have changed during the asynchronous fence. Replace our own claim
+        // on the coordinator, before publishing any job or calling into a supplier.
+        withdrawals.remove(id);
         if (!reserve(id, null, null, packagers)) {
             defer(id);
             return null;
@@ -482,8 +521,6 @@ public final class CreateOrders {
         return new Packed(id, packagers, full ? "packed" : "partial", detail.toString(), savedCounts);
     }
 
-    private static final String CHECKPOINT_MARKER = "dimparallel_factory_checkpoint";
-
     /** One marker slot per block entity. Unknown inventory handlers can alias other suppliers. */
     private static final class Footprint {
         final Map<String, Set<Long>> blocks = new HashMap<>();
@@ -505,14 +542,20 @@ public final class CreateOrders {
     }
 
     record Source(net.createmod.catnip.math.BlockFace face, net.minecraft.world.level.block.entity.BlockEntity connected,
-                  List<net.minecraft.world.level.block.entity.BlockEntity> inputs) {
+                  List<net.minecraft.world.level.block.entity.BlockEntity> inputs,
+                  net.neoforged.neoforge.items.IItemHandler networkHandler) {
         static Source capture(PackagerBlockEntity packager, ServerLevel level) {
             var face = packager.targetInventory.getTarget();
             var connected = face != null && level.hasChunkAt(face.getConnectedPos()) ? level.getBlockEntity(face.getConnectedPos()) : null;
-            return new Source(face, connected, localInputs(packager, level));
+            var handler = packager.targetInventory.getInventory();
+            if (FxntOrderInputs.recognizes(handler)) {
+                return new Source(face, connected, FxntOrderInputs.capture(level, connected, handler), handler);
+            }
+            return new Source(face, connected, localInputs(packager, level, handler), null);
         }
         boolean matches(PackagerBlockEntity packager) {
-            return equals(capture(packager, (ServerLevel)packager.getLevel()));
+            var now = capture(packager, (ServerLevel)packager.getLevel());
+            return networkHandler == now.networkHandler && equals(now);
         }
     }
 
@@ -525,7 +568,12 @@ public final class CreateOrders {
     }
 
     private static boolean reserve(UUID id, ServerLevel gauge, BlockPos pos, Set<PackagerBlockEntity> suppliers) {
-        if (withdrawals.size() >= MAX_WITHDRAWALS) { return false; }
+        // Recovered markers protect only overlapping inventories. Offline checkpoints must not
+        // consume every live packing slot before any suppliers have even been loaded.
+        if (withdrawals.size() >= MAX_WITHDRAWALS
+                && withdrawals.values().stream().filter(w -> !w.sources.isEmpty()).count() >= MAX_WITHDRAWALS) {
+            return false;
+        }
         var footprint = new Footprint();
         if (gauge != null) { footprint.add(gauge.dimension().location().toString(), pos.asLong()); }
         for (var packager : suppliers) {
@@ -533,6 +581,7 @@ public final class CreateOrders {
             var dimension = level.dimension().location().toString();
             footprint.add(dimension, packager.getBlockPos().asLong());
             var source = Source.capture(packager, level);
+            if (source.networkHandler != null && source.inputs.isEmpty()) { return false; }
             footprint.sources.put(packager, source);
             footprint.opaque |= source.inputs.isEmpty();
             for (var input : source.inputs) { footprint.add(dimension, input.getBlockPos().asLong()); }
@@ -545,7 +594,7 @@ public final class CreateOrders {
     private record SaveTarget(ServerLevel level, BlockPos pos, UUID marker) {
         SaveTarget(net.minecraft.world.level.block.entity.BlockEntity block, UUID marker) {
             this((ServerLevel)block.getLevel(), block.getBlockPos(), marker);
-            block.getPersistentData().putUUID(CHECKPOINT_MARKER, marker);
+            block.getPersistentData().putUUID(OrderWitnesses.MARKER, marker);
             block.setChanged();
         }
 
@@ -558,8 +607,8 @@ public final class CreateOrders {
         }
     }
 
-    private static List<net.minecraft.world.level.block.entity.BlockEntity> localInputs(PackagerBlockEntity packager, ServerLevel level) {
-        var handler = packager.targetInventory.getInventory();
+    private static List<net.minecraft.world.level.block.entity.BlockEntity> localInputs(PackagerBlockEntity packager,
+            ServerLevel level, net.neoforged.neoforge.items.IItemHandler handler) {
         if (handler instanceof net.neoforged.neoforge.items.wrapper.InvWrapper wrapper) {
             if (wrapper.getInv() instanceof net.minecraft.world.level.block.entity.BlockEntity block
                     && block.getLevel() == level && (block.getClass() == net.minecraft.world.level.block.entity.ChestBlockEntity.class
@@ -627,11 +676,16 @@ public final class CreateOrders {
     }
 
     private record ChunkLocation(ServerLevel level, ChunkPos pos) {}
+    private record SaveGroup(Set<ChunkLocation> chunks, boolean gauge) {}
 
     private static void verifyCheckpoint(MinecraftServer server, UUID id, CompoundTag receipt, boolean recovering) {
         var evidence = receipt.getList("witnesses", Tag.TAG_COMPOUND);
-        Map<ChunkLocation, CompletableFuture<Optional<CompoundTag>>> reads = new HashMap<>();
-        List<CompletableFuture<Boolean>> checks = new ArrayList<>();
+        if (evidence.isEmpty() || !Set.of("packed", "partial").contains(receipt.getString("result"))
+                || !receipt.contains("items") || (recovering && receipt.getBoolean("untrackedInputs"))) {
+            finish(server, id, "review", "存盘回读缺少可验证的出包或库存凭据，请核对库存和包裹", receipt);
+            return;
+        }
+        Map<ChunkLocation, List<CompoundTag>> groups = new HashMap<>();
         for (int i = 0; i < evidence.size(); i++) {
             var witness = evidence.getCompound(i);
             var level = readLevel(server, witness);
@@ -641,29 +695,15 @@ public final class CreateOrders {
                 return;
             }
             var loc = new ChunkLocation(level, new ChunkPos(BlockPos.of(witness.getLong("pos"))));
-            var read = reads.computeIfAbsent(loc, key -> level.getChunkSource().chunkMap.read(key.pos));
-            var expected = witness.getCompound("expected");
-            var pos = BlockPos.of(witness.getLong("pos"));
-            checks.add(read.thenApplyAsync(disk -> disk.isPresent() &&
-                disk.get().getList("block_entities", Tag.TAG_COMPOUND).stream().anyMatch(tag -> {
-                    var block = (CompoundTag)tag;
-                    if (witness.hasUUID("marker")) {
-                        return pos.getX() == block.getInt("x") && pos.getY() == block.getInt("y") && pos.getZ() == block.getInt("z")
-                            && block.getCompound("NeoForgeData").hasUUID(CHECKPOINT_MARKER)
-                            && witness.getUUID("marker").equals(block.getCompound("NeoForgeData").getUUID(CHECKPOINT_MARKER));
-                    }
-                    // Pre-async receipts used full block NBT instead of a post-mutation marker.
-                    var stored = block.copy();
-                    stored.remove("keepPacked");
-                    if (!recovering || !expected.getString("id").equals("create:packager")) { return stored.equals(expected); }
-                    for (String key : List.of("id","x","y","z","NeoForgeData","HeldBox","QueuedExitingPackages")) {
-                        if (!Objects.equals(stored.get(key), expected.get(key))) { return false; }
-                    }
-                    return expected.getCompound("NeoForgeData").hasUUID("dimparallel_factory_checkpoint");
-                })));
+            groups.computeIfAbsent(loc, ignored -> new ArrayList<>()).add(witness);
         }
+        // A large storage controller can have hundreds of boxes in one chunk. Read and index each
+        // chunk once, and do not launch partial reads while a recovery dimension is offline.
+        List<CompletableFuture<Boolean>> checks = new ArrayList<>();
+        groups.forEach((loc, witnesses) -> checks.add(loc.level.getChunkSource().chunkMap.read(loc.pos)
+            .thenApplyAsync(disk -> disk.isPresent() && OrderWitnesses.verify(disk.get(), witnesses, recovering))));
         var verifiedRead = CompletableFuture.allOf(checks.toArray(CompletableFuture[]::new)).thenApply(ignored ->
-            !(recovering && receipt.getBoolean("untrackedInputs")) && !checks.isEmpty() && checks.stream().allMatch(check -> check.getNow(false)));
+            checks.stream().allMatch(check -> check.getNow(false)));
         io.whenReady(verifiedRead, verified -> io.shipment(j -> {
             var counts = new CompoundTag();
             if (verified) {
@@ -680,7 +720,7 @@ public final class CreateOrders {
                 blockedGauges.remove(record.getString("gauge"));
                 GaugeOrders.completed(id, record.getString("state"));
             }
-            notifyResult(server, record.getString("state"), record);
+            notifyResult(server, record);
         }));
     }
 
@@ -702,18 +742,18 @@ public final class CreateOrders {
             }
         }
         CompletableFuture<Void> promises = null;
+        // Share serialization and the region flush only when the entire dependency set matches.
+        // There are no shared mutation markers, success decisions, or waits across factories.
+        var groups = new HashMap<SaveGroup, OrderCheckpoint>();
         for (var order : installed) {
             var entry = activeData.get(order.id);
-            var pending = new OrderCheckpoint();
-            if (entry.contains("gauge")) {
-                if (promises == null) { promises = OrderCheckpoint.savePromises(server); }
-                pending.includePromises(promises);
-            }
-            checkpointInstalled(server, order, entry, pending);
+            if (entry.contains("gauge") && promises == null) { promises = OrderCheckpoint.savePromises(server); }
+            checkpointInstalled(server, order, entry, groups, promises);
         }
     }
 
-    private static void checkpointInstalled(MinecraftServer server, Packed order, CompoundTag entry, OrderCheckpoint pending) {
+    private static void checkpointInstalled(MinecraftServer server, Packed order, CompoundTag entry,
+            Map<SaveGroup, OrderCheckpoint> groups, CompletableFuture<Void> promises) {
         UUID marker = UUID.randomUUID();
         Set<ServerLevel> fullSave = new HashSet<>();
         Set<ChunkLocation> touched = new HashSet<>();
@@ -745,20 +785,35 @@ public final class CreateOrders {
         receipt.put("witnesses", witnesses);
         receipt.putString("result", order.state);
         receipt.putString("detail", order.detail);
-        for (var key : touched) { pending.addWitness(key.level, key.pos); }
-        for (var level : fullSave) { pending.includeOtherDirtyChunks(level); }
-        pending.uncertain = reason -> finish(server, order.id, "review", reason + "，请核对库存和包裹", receipt);
-        pending.afterFlush = () -> io.shipment(j -> {
+        var group = new SaveGroup(Set.copyOf(touched), entry.contains("gauge"));
+        var pending = fullSave.isEmpty() ? groups.get(group) : null;
+        if (pending == null) {
+            pending = new OrderCheckpoint();
+            if (group.gauge) { pending.includePromises(promises); }
+            for (var key : touched) { pending.addWitness(key.level, key.pos); }
+            for (var level : fullSave) { pending.includeOtherDirtyChunks(level); }
+            if (fullSave.isEmpty()) { groups.put(group, pending); }
+            checkpoints.addLast(pending);
+        }
+        pending.onFlush(() -> io.shipment(j -> {
             j.transition(order.id, "checkpoint", "", receipt);
             return receipt;
-        }, saved -> verifyCheckpoint(server, order.id, saved, false));
-        checkpoints.addLast(pending);
+        }, saved -> verifyCheckpoint(server, order.id, saved, false)),
+            reason -> finish(server, order.id, "review", reason + "，请核对库存和包裹", receipt));
     }
 
     private static void defer(UUID id) {
-        if (!"checkpoint".equals(activeData.get(id).getString("state"))) { withdrawals.remove(id); }
-        activeData.remove(id);
-        io.submit(j -> { j.defer(id); return true; }, ignored -> {});
+        defer(id, OrderDispatch.Delay.BLOCKED);
+    }
+
+    private static void defer(UUID id, OrderDispatch.Delay reason) {
+        var data = activeData.remove(id);
+        // Keep a packing fence's reservation across the next safe Post window. Releasing it
+        // for one tick would let a different requester take the same last slot while we wait.
+        if (reason != OrderDispatch.Delay.WORLD && !"checkpoint".equals(data.getString("state"))) {
+            withdrawals.remove(id);
+        }
+        io.dispatch.defer(data, reason);
     }
 
     private static void executePlayer(MinecraftServer server, UUID id) {
@@ -793,20 +848,30 @@ public final class CreateOrders {
         if (!active()) { return; }
         var server = event.getServer();
         PackingInbox.collect();
+        for (int i = deviceResults.size(); i > 0; i--) {
+            updateDevice(server, deviceResults.removeFirst());
+        }
         io.drain();
-        if (!server.isRunning()) { return; }
+        if (!server.isRunning() || storageFailed) { return; }
         int count = checkpoints.size();
         boolean usedChunkBudget = false;
+        OrderCheckpoint serialized = null;
         // A pending disk acknowledgement consumes no chunk-serialization budget.
         for (int i = 0; i < count; i++) {
             var next = checkpoints.removeFirst();
-            if (!next.awaitingFlush() && usedChunkBudget) {
-                checkpoints.addFirst(next);
-                break;
+            if (next.waitingForWorld()) {
+                checkpoints.addLast(next);
+                continue;
             }
-            usedChunkBudget |= !next.awaitingFlush();
-            if (!next.advance()) { checkpoints.addLast(next); }
+            if (next.awaitingFlush()) {
+                if (!next.advance()) { checkpoints.addLast(next); }
+            } else if (!usedChunkBudget) {
+                usedChunkBudget = true;
+                if (!next.advance()) { serialized = next; }
+            } else { checkpoints.addLast(next); }
         }
+        // Put the job that consumed this tick's budget behind every waiter, including a slow scan.
+        if (serialized != null) { checkpoints.addLast(serialized); }
         var expired = permits.values().stream().filter(p -> p.expires() < server.getTickCount()).toList();
         for (var permit : expired) {
             permits.remove(permit.request().getString("gauge"));
@@ -818,28 +883,43 @@ public final class CreateOrders {
             checkpoint(server, List.copyOf(completedOrders));
             completedOrders.clear();
         }
-        if (server.getTickCount() % 10 == 0) {
-            var fresh = new HashMap<UUID, InventorySummary>();
-            requestedSnapshots.forEach(network -> refreshUntil.put(network, server.getTickCount() + 1200));
-            requestedSnapshots.clear();
-            refreshUntil.values().removeIf(until -> until < server.getTickCount());
-            for (var network : refreshUntil.keySet()) {
-                fresh.put(network, copy(LogisticsManager.getSummaryOfNetwork(network, true)));
+        refreshStock(server.getTickCount());
+        for (int i = 0; i < 2 && server.isRunning() && !storageFailed; i++) {
+            var data = io.dispatch.poll();
+            if (data == null) { break; }
+            UUID id = data.getUUID("id");
+            activeData.put(id, data);
+            executePlayer(server, id);
+        }
+    }
+
+    private static void refreshStock(int tick) {
+        boolean periodic = tick % 10 == 0;
+        if (periodic) {
+            // Requests arriving while the server drains this set must survive until the next pass.
+            for (UUID network : requestedSnapshots) {
+                requestedSnapshots.remove(network);
+                refreshUntil.put(network, tick + 1200);
             }
-            snapshots = Map.copyOf(fresh);
+            refreshUntil.values().removeIf(until -> until < tick);
+            pendingRefresh.retainAll(refreshUntil.keySet());
+            pendingRefresh.addAll(refreshUntil.keySet());
         }
-        if (!polling && !io.busy() && server.getTickCount() % 2 == 0) {
-            polling = true;
-            io.submit(j -> {
-                UUID id = j.poll();
-                return id == null ? null : j.get(id);
-            }, data -> {
-                polling = false;
-                if (data == null) { return; }
-                UUID id = data.getUUID("id");
-                activeData.put(id, data);
-                executePlayer(server, id);
-            });
+        if (!periodic && pendingRefresh.isEmpty()) {
+            return;
         }
+        var fresh = new HashMap<>(snapshots);
+        if (periodic) {
+            fresh.keySet().retainAll(refreshUntil.keySet());
+        }
+        for (var it = pendingRefresh.iterator(); it.hasNext();) {
+            UUID network = it.next();
+            if (IndependentFactories.deferNetwork(network, null)) {
+                continue;
+            }
+            fresh.put(network, copy(LogisticsManager.getSummaryOfNetwork(network, true)));
+            it.remove();
+        }
+        snapshots = Map.copyOf(fresh);
     }
 }

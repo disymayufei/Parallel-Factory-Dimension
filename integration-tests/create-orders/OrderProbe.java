@@ -67,6 +67,8 @@ public class OrderProbe {
     private final BlueIceRestockProbe iceRestock = new BlueIceRestockProbe();
     private final GaugeIsolationProbe gaugeIsolation = new GaugeIsolationProbe();
     private final RequesterPulseProbe requesterPulse = new RequesterPulseProbe();
+    private final QueueRecoveryProbe recovery = new QueueRecoveryProbe();
+    private final FxntGaugeProbe controllerGauge = new FxntGaugeProbe();
 
     public OrderProbe() {
         if (mode.startsWith("freight-")) {
@@ -78,6 +80,19 @@ public class OrderProbe {
     }
     static void check(boolean result, String name) {
         if (!result) { throw new AssertionError(name); }
+    }
+    /** Add-ons may rebuild panel behaviours on first tick. Simulate the next player edit
+     * against the current block and panel slot, not a Java reference from setblock. */
+    static FactoryPanelBehaviour currentPanel(FactoryPanelBehaviour old) {
+        var board = (FactoryPanelBlockEntity)old.getWorld().getBlockEntity(old.getPos());
+        var panel = board.panels.get(old.slot);
+        if (old != panel) {
+            System.out.println("GAUGE_REBOUND " + old.getPos() + " slot=" + old.slot + " old=" + old.getClass().getName()
+                + " now=" + panel.getClass().getName() + " boardChanged=" + (old.panelBE() != board));
+            check(panel.active && old.network.equals(panel.network) && old.recipeAddress.equals(panel.recipeAddress)
+                && ItemStack.isSameItemSameComponents(old.getFilter(), panel.getFilter()), "replacement changed panel setup");
+        }
+        return panel;
     }
     ServerLevel load(MinecraftServer s, int i) throws Exception {
         String id = FactoryRuntime.require(s).ensureOwned(new UUID(0, i));
@@ -142,6 +157,10 @@ public class OrderProbe {
         var s=e.getServer();
         int t=s.getTickCount();
         try {
+            if (mode.startsWith("queue-")) {
+                recovery.tick(this, s, t);
+                return;
+            }
             if (mode.startsWith("ice-restock")) {
                 iceRestock.tick(this, s, t);
                 return;
@@ -149,6 +168,10 @@ public class OrderProbe {
             if(t==4) {
                 a=load(s,1); b=load(s,2);
                 if (!Boolean.getBoolean("probe.twoOnly")) { c=load(s,3); }
+            }
+            if (mode.startsWith("fxnt-")) {
+                controllerGauge.tick(this, s, t);
+                return;
             }
             if (mode.startsWith("pulse-")) {
                 requesterPulse.server(this, s, t);
@@ -308,10 +331,12 @@ public class OrderProbe {
                 }
                 board.setChanged();
             }
+            if (gauge != null && t > 43) { gauge = currentPanel(gauge); }
             if(t==125 && (mode.equals("gauge") || mode.equals("gauge-cut"))) {
                 check(records(s).isEmpty() && boxes()==0 && gauge.getPromised()==0,"short recipe promise");
                 gauge.targetedBy.values().iterator().next().amount=1;
-                if(mode.equals("gauge-cut")) { gauge.panelBE().setChanged(); s.saveEverything(false,true,true); }
+                gauge.panelBE().setChanged();
+                if(mode.equals("gauge-cut")) { s.saveEverything(false,true,true); }
             }
             if(t==270 && mode.equals("gauge-recover")) {
                 var rows=records(s);
@@ -454,6 +479,10 @@ public class OrderProbe {
                     check(boxes()==1 && chest()==1 && messages.stream().anyMatch(m -> m.contains("已打包并存盘")), "lost receipt");
                     System.out.println("ORDER_PASS "+mode); s.halt(false);
                 }
+            }
+            if (mode.equals("verify") && t % 10 == 0) {
+                System.out.println("RECOVERY_TICK t=" + t + " states=" + records(s).stream().map(r -> r.getString("state")).toList()
+                    + " saves=" + FxntGaugeProbe.saves + " flushes=" + FxntGaugeProbe.flushes);
             }
             if (t==87 && (mode.equals("verify") || mode.equals("partial"))) {
                 last=null;

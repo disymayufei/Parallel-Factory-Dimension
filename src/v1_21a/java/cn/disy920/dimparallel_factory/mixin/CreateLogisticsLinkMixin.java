@@ -3,7 +3,11 @@ package cn.disy920.dimparallel_factory.mixin;
 import cn.disy920.dimparallel_factory.core.CreateLogisticsEndpoint;
 import cn.disy920.dimparallel_factory.core.CreateLogisticsRoutes;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryHeatControl;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.simibubi.create.content.logistics.packager.InventorySummary;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -12,6 +16,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.Objects;
+import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
@@ -28,6 +33,24 @@ abstract class CreateLogisticsLinkMixin implements CreateLogisticsEndpoint {
     @Shadow private boolean global;
     @Shadow public int redstonePower;
     @Unique private UUID dimparallel_factory$lastNetwork;
+
+    // Two packagers can observe the same remaining quantity before either subtracts it.
+    @WrapOperation(method = "deductFromAccurateSummary", at = @At(value = "INVOKE",
+        target = "Lcom/simibubi/create/content/logistics/packager/InventorySummary;add(Lnet/minecraft/world/item/ItemStack;I)V"))
+    private void dimparallel_factory$deduct(InventorySummary summary, ItemStack item, int delta, Operation<Void> original) {
+        synchronized (summary) {
+            int remaining = Math.max(0, summary.getCountOf(item));
+            original.call(summary, item, Math.max(delta, -remaining));
+        }
+    }
+
+    @Inject(method = "getAllPresent(Ljava/util/UUID;ZZ)Ljava/util/Collection;", at = @At("HEAD"))
+    private static void dimparallel_factory$takeSuppliers(UUID network, boolean sorted, boolean clientSide,
+            CallbackInfoReturnable<Collection<LogisticallyLinkedBehaviour>> ci) {
+        if (!clientSide) {
+            IndependentFactories.acquireSuppliers(network);
+        }
+    }
 
     @Inject(method = "getAllPresent(Ljava/util/UUID;ZZ)Ljava/util/Collection;", at = @At("RETURN"), cancellable = true)
     private static void dimparallel_factory$includeLoadedSuppliers(UUID network, boolean sorted, boolean clientSide,

@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.console;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -12,9 +13,9 @@ public record ConsoleSnapshot(Mode mode, String token, String destination, List<
     public enum Mode { OPEN, UPDATE, PICK, PLAYERS }
     public record Row(String id, UUID owner, String ownerName, String suffix, int number, boolean manage, boolean travel,
                       boolean loaded, boolean closing, int forced, double ms, int players) {
-        public String name() { return ownerName + "的" + FactoryDisplayName.suffixOrDefault(suffix); }
+        public String name() { return PublicFactory.ID.equals(id) ? PublicFactory.NAME : ownerName + "的" + FactoryDisplayName.suffixOrDefault(suffix); }
 
-        public String label() { return "维度" + number + " · " + name(); }
+        public String label() { return PublicFactory.ID.equals(id) ? PublicFactory.NAME : "维度" + number + " · " + name(); }
     }
     public record Person(UUID id, String name, boolean online, boolean manager) {}
     public static final Type<ConsoleSnapshot> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath("dimparallel_factory","factory_console"));

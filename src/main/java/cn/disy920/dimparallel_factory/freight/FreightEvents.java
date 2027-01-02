@@ -10,6 +10,22 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
 public final class FreightEvents {
+    @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.HIGHEST)
+    public void beforeTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Pre event) {
+        var network = FreightNetwork.get(event.getServer());
+        if (network != null) { network.beforeTick(); }
+    }
+
+    @SubscribeEvent
+    public void loading(net.neoforged.neoforge.event.level.ChunkDataEvent.Load event) {
+        if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {
+            var network = FreightNetwork.get(level.getServer());
+            if (network != null) {
+                network.loadedBeltChunk(level, event.getChunk(), event.getData());
+            }
+        }
+    }
+
     @SubscribeEvent
     public void unload(net.neoforged.neoforge.event.level.LevelEvent.Unload event) {
         if (event.getLevel() instanceof net.minecraft.server.level.ServerLevel level) {

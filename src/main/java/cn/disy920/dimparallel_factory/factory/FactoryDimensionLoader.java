@@ -1,8 +1,11 @@
 package cn.disy920.dimparallel_factory.factory;
 
 import cn.disy920.dimparallel_factory.factory.console.CreativeConsoleSnapshot;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.mixin.MinecraftServerDimensionsAccessor;
 
+import cn.disy920.dimparallel_factory.config.DimParallelConfig;
+import cn.disy920.dimparallel_factory.mixin.SaveQueueAccessor;
 import java.util.UUID;
 import java.util.List;
 import java.util.Optional;
@@ -28,7 +31,6 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.flat.FlatLayerInfo;
 import net.minecraft.world.level.levelgen.flat.FlatLevelGeneratorSettings;
-import net.minecraft.world.level.storage.DerivedLevelData;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.jetbrains.annotations.Nullable;
@@ -62,6 +64,8 @@ public final class FactoryDimensionLoader {
     private final Map<ResourceKey<Level>, UnloadRequest> requests = new HashMap<>();
     private final Map<ResourceKey<Level>, Closing> closing = new HashMap<>();
     private final Map<ResourceKey<Level>, Integer> idleSince = new HashMap<>();
+    private final Map<ResourceKey<Level>, Integer> deferredSince = new HashMap<>();
+    private final Set<ResourceKey<Level>> retryIdleCheck = new HashSet<>();
     private static final int IDLE_GRACE_TICKS = 600;
 
     public enum UnloadResult { UNLOADED, BUSY, NOT_MANAGED }
@@ -94,6 +98,7 @@ public final class FactoryDimensionLoader {
         }
         ServerLevel existing = server.getLevel(key);
         if (existing != null) {
+            IndependentFactories.acquire(existing);
             if (!(existing.getChunkSource().getGenerator() instanceof FactoryChunkGenerator)) {
                 throw new IllegalStateException("Dimension ID belongs to a non-factory world");
             }
@@ -110,6 +115,8 @@ public final class FactoryDimensionLoader {
         ServerLevel level = null;
         boolean published = false;
         try {
+            // MinecraftServer.levels is an ordered mutable map. No worker may iterate it during publication.
+            IndependentFactories.quiesce(server);
             var registries = server.registryAccess();
             var biome = registries.registryOrThrow(Registries.BIOME).getHolderOrThrow(Biomes.PLAINS);
             var settings = new FlatLevelGeneratorSettings(Optional.of(HolderSet.direct()), biome, List.of());
@@ -120,10 +127,13 @@ public final class FactoryDimensionLoader {
             var type = registries.registryOrThrow(Registries.DIMENSION_TYPE).getHolderOrThrow(TYPE);
             var stem = new LevelStem(type, new FactoryChunkGenerator(settings));
             var data = server.getWorldData();
+            var localData = new FactoryLevelData(data, server.getTickCount());
             level = new ServerLevel(server, access.dimparallel_factory$executor(), access.dimparallel_factory$storage(),
-                new DerivedLevelData(data, data.overworldData()), key, stem, NO_PROGRESS,
+                localData, key, stem, NO_PROGRESS,
                 data.isDebugWorld(), BiomeManager.obfuscateSeed(data.worldGenOptions().seed()),
                 List.of(), false, server.overworld().getRandomSequences());
+            // 在公布维度、触发加载事件和恢复区块票之前恢复计划刻的时间基准。
+            localData.restore(level.getDataStorage());
             if (access.dimparallel_factory$levels().putIfAbsent(key, level) != null) {
                 throw new IllegalStateException("Dimension appeared while being loaded");
             }
@@ -204,7 +214,9 @@ public final class FactoryDimensionLoader {
                 && registry.ownerOf(key.location().toString()).isPresent()
                 && (request.subject() == null || registry.canManage(key.location().toString(), request.subject()));
         }
-        return registry.canManage(key.location().toString(), request.actor());
+        var actor = server.getPlayerList().getPlayer(request.actor());
+        return (PublicFactory.ID.equals(key.location().toString()) && actor != null && actor.hasPermissions(2))
+            || registry.canManage(key.location().toString(), request.actor());
     }
 
     private void requestUnload(ResourceKey<Level> key, UnloadRequest request) {
@@ -235,14 +247,22 @@ public final class FactoryDimensionLoader {
     private void processRequests() throws java.io.IOException {
         var levels = ((MinecraftServerDimensionsAccessor) server).dimparallel_factory$levels();
         for (var key : Set.copyOf(requests.keySet())) {
+            var level = server.getLevel(key);
+            if (level != null && IndependentFactories.pendingUnloadWork(level)) {
+                continue;
+            }
             var request = requests.remove(key);
             var actor = request.actor();
-            var level = server.getLevel(key);
             if (level == null || !mayUnload(key, request) || !level.players().isEmpty()) {
                 notifyPlayer(actor, "卸载已取消：请检查管理权限和维度内玩家。");
                 continue;
             }
             try {
+                IndependentFactories.beforeSave(server);
+                if (!level.players().isEmpty() || !mayUnload(key, request)) {
+                    notifyPlayer(actor, "卸载已取消：请检查管理权限和维度内玩家。");
+                    continue;
+                }
                 level.save(null, true, false);
                 if (!level.players().isEmpty()) { notifyPlayer(actor, "维度内有玩家，已取消卸载。"); continue; }
                 registry.suspend(key.location().toString(), true);
@@ -255,6 +275,8 @@ public final class FactoryDimensionLoader {
             server.markWorldsDirty();
             dynamicLevels.remove(key);
             idleSince.remove(key);
+            deferredSince.remove(key);
+            retryIdleCheck.remove(key);
         }
         for (var key : Set.copyOf(closing.keySet())) {
             var state = closing.get(key);
@@ -295,7 +317,7 @@ public final class FactoryDimensionLoader {
         }
     }
 
-    /** 仅在服务器主线程的安全时机调用，此时维度工作线程均已完成本轮更新。 */
+    /** 仅在服务器主线程调用。退出前排空可能刚向该维度发布的任务，并重新检查加载票。 */
     public UnloadResult tryUnload(ResourceKey<Level> key) throws java.io.IOException {
         requireServerThread();
         if (failedLevels.contains(key)) {
@@ -308,13 +330,14 @@ public final class FactoryDimensionLoader {
         if (level == null) {
             throw new IllegalStateException("Managed factory disappeared without closing");
         }
-        if (!level.players().isEmpty()
-                || net.neoforged.neoforge.common.world.chunk.ForcedChunkManager.hasForcedChunks(level)
-                || FactoryUnloadSafety.hasSableTicketsOrUnknown(level)
-                || level.getChunkSource().chunkMap.hasWork()) {
+        if (IndependentFactories.pendingUnloadWork(level) || hasActivity(level)) {
             return UnloadResult.BUSY;
         }
 
+        IndependentFactories.beforeSave(server);
+        if (hasActivity(level)) {
+            return UnloadResult.BUSY;
+        }
         level.save(null, true, false);
         // 开始发送卸载通知后，维度可能已部分关闭，不能继续更新。
         // 若关闭失败，保留名额并停止服务器，待重启时恢复。
@@ -333,34 +356,62 @@ public final class FactoryDimensionLoader {
         failedLevels.remove(key);
         dynamicLevels.remove(key);
         idleSince.remove(key);
+        deferredSince.remove(key);
+        retryIdleCheck.remove(key);
         capacity.stopConfirmed(key.location().toString());
         return UnloadResult.UNLOADED;
     }
 
-    /** 在服务器完成世界更新且所有维度工作线程结束本轮任务后运行。 */
+    /** 忙碌工厂在下一个安全的刻末重试，避免每次定期检查都恰好错过。 */
     public void unloadIdleFactories() throws java.io.IOException {
         requireServerThread();
         if (!requests.isEmpty() || !closing.isEmpty()) {
             processRequests();
         }
         int tick = server.getTickCount();
-        if (tick % 100 != 0) {
+        boolean scan = tick % 100 == 0;
+        if (!scan && retryIdleCheck.isEmpty()) {
             return;
         }
-        for (ResourceKey<Level> key : Set.copyOf(dynamicLevels)) {
+        for (ResourceKey<Level> key : Set.copyOf(scan ? dynamicLevels : retryIdleCheck)) {
+            retryIdleCheck.remove(key);
+            if (isClosing(key)) {
+                continue;
+            }
             ServerLevel level = server.getLevel(key);
             if (level == null) {
                 throw new IllegalStateException("Managed factory disappeared without closing");
             }
+            if (IndependentFactories.pendingUnloadWork(level)) {
+                retryIdleCheck.add(key);
+                continue;
+            }
             if (!level.players().isEmpty()) {
                 idleSince.remove(key);
+                deferredSince.remove(key);
                 continue;
             }
             int since = idleSince.computeIfAbsent(key, ignored -> tick);
             if (tick - since >= IDLE_GRACE_TICKS) {
+                // The final flush joins the global SavedData queue. Give existing writes
+                // at most one scan period to drain. Never skip the flush or its checks.
+                if (DimParallelConfig.overlapFactoryDataWrites
+                    && !SaveQueueAccessor.dimparallel_factory$saveQueue().isDone()
+                    && tick - deferredSince.computeIfAbsent(key, ignored -> tick) < 100) {
+                    retryIdleCheck.add(key);
+                    continue;
+                }
+                deferredSince.remove(key);
                 tryUnload(key);
             }
         }
+    }
+
+    private static boolean hasActivity(ServerLevel level) {
+        return !level.players().isEmpty()
+            || net.neoforged.neoforge.common.world.chunk.ForcedChunkManager.hasForcedChunks(level)
+            || FactoryUnloadSafety.hasSableTicketsOrUnknown(level)
+            || level.getChunkSource().chunkMap.hasWork();
     }
 
     private void requireServerThread() {

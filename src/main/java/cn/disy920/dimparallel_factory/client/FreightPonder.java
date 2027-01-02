@@ -62,7 +62,7 @@ public final class FreightPonder implements PonderPlugin {
         scene.world().showSection(factoryPad, Direction.DOWN);
         scene.world().showSection(senderColumn, Direction.DOWN);
         scene.idle(15);
-        caption(scene, SENDER, "Place one terminal in your factory. In this example the sender is here, and you have placed the receiver in the Overworld.");
+        caption(scene, SENDER, "Place the terminals in any two different dimensions. Here the sender is in a factory and the receiver is in the Overworld.");
         var chain = DimParallelMod.DIMENSIONAL_ENTANGLEMENT_CHAIN.toStack();
         scene.overlay().showControls(util.vector().topOf(SENDER), Pointing.DOWN, 80).rightClick().withItem(chain);
         scene.overlay().showOutline(PonderPalette.INPUT, SENDER, util.select().position(SENDER), 80);
@@ -85,7 +85,7 @@ public final class FreightPonder implements PonderPlugin {
         scene.overlay().showBigLine(PonderPalette.GREEN, util.vector().topOf(SENDER), util.vector().topOf(RECEIVER), 80);
         scene.effects().indicateSuccess(RECEIVER);
         caption(scene, RECEIVER, "“Terminals linked” confirms the connection. Cargo can now travel from the sender to the receiver.");
-        caption(scene, RECEIVER, "You can select the terminals in either order. Binding in someone else's factory requires their permission.");
+        caption(scene, RECEIVER, "Either order works. You need binding permission in each factory. Elsewhere, place the terminals yourself.");
         scene.markAsFinished();
     }
 

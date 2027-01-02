@@ -72,6 +72,7 @@ public final class CreativeGearScreen extends Screen {
     private boolean collapsing;
     private boolean supportsFactoryList, supportsDetails;
     private MechanicalButton unload;
+    private MechanicalButton analysis;
     private MechanicalButton earlierFactories, laterFactories;
 
     private static Component label(String key) { return Component.translatable("gui.dimparallel_factory.creative." + key); }
@@ -159,6 +160,7 @@ public final class CreativeGearScreen extends Screen {
         supportsFactoryList = NetworkRegistry.hasChannel(minecraft.getConnection(), LoadedFactorySnapshot.TYPE.id());
         supportsDetails = NetworkRegistry.hasChannel(minecraft.getConnection(), FactoryChunkCount.TYPE.id());
         headers.clear();
+        analysis = null;
         factoryRows = Math.clamp((height - 144) / ROW, 1, 5);
         int panelHeight = tab == Tab.OVERVIEW && supportsFactoryList ? 138 + factoryRows * ROW : (tab == Tab.PLAYERS && supportsDirectory ? 123 : 91) + rows * ROW;
         top = Math.max(3, (height - panelHeight) / 2);
@@ -211,7 +213,17 @@ public final class CreativeGearScreen extends Screen {
             sortButton(start+2*(width+3), right-2-(start+2*(width+3)), Sort.PLAYERS, "players");
             earlierFactories = button(left, bottom-24, 54, Component.translatable("spectatorMenu.previous_page"), () -> scrollFactories(-factoryRows));
             laterFactories = button(left+58, bottom-24, 54, Component.translatable("spectatorMenu.next_page"), () -> scrollFactories(factoryRows));
-            unload = button(left, top, right-left, label("unload"), () -> {
+            int offset = FactoryLoadScreen.supported() ? (right-left)/2 : 0;
+            if (offset > 0) {
+                analysis = button(left,top,offset-3,Component.literal("负载分析"),() -> {
+                    if (expandedIndex >= 0) {
+                        var entry = factories.get(expandedIndex);
+                        minecraft.setScreen(new FactoryLoadScreen(this,entry.dimension(),entry.name(),true));
+                    }
+                });
+                analysis.setHeight(ROW);
+            }
+            unload = button(left+offset, top, right-left-offset, label("unload"), () -> {
                 if (expandedIndex >= 0 && factories.get(expandedIndex).players() == 0) {
                     FactoryConsoleScreen.request(ConsoleRequest.Action.CREATIVE_UNLOAD, expanded, "");
                 }
@@ -473,6 +485,10 @@ public final class CreativeGearScreen extends Screen {
         }
         int y = start+(expandedIndex+DETAIL_LINES-firstFactory)*ROW;
         unload.visible = expandedIndex >= 0 && !collapsing && reveal() > .98 && y >= start && y+ROW <= start+factoryRows*ROW;
+        if (analysis != null) {
+            analysis.visible = unload.visible;
+            analysis.setY(y);
+        }
         if (expandedIndex >= 0) {
             boolean empty = factories.get(expandedIndex).players() == 0;
             if (unload.active != empty) {

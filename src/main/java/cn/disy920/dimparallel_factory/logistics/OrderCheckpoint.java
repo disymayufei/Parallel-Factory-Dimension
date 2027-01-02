@@ -1,6 +1,7 @@
 package cn.disy920.dimparallel_factory.logistics;
 
 import cn.disy920.dimparallel_factory.mixin.CreateOrderChunkSaveAccessor;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import com.simibubi.create.content.logistics.packagerLink.LogisticsNetworkSavedData;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,12 +27,19 @@ final class OrderCheckpoint {
     private final ArrayDeque<ChunkRef> witnesses = new ArrayDeque<>();
     private ChunkHolder waiting;
     private int retries;
-    java.util.function.Consumer<String> uncertain;
+    private final ArrayList<java.util.function.Consumer<String>> failures = new ArrayList<>();
     private final ArrayDeque<Scan> scans = new ArrayDeque<>();
     private final Set<IOWorker> stores = new HashSet<>();
     private final ArrayList<CompletableFuture<Void>> writes = new ArrayList<>();
     private CompletableFuture<Void> barrier;
-    Runnable afterFlush;
+    private final ArrayList<Runnable> completions = new ArrayList<>();
+
+    void onFlush(Runnable success, java.util.function.Consumer<String> uncertain) {
+        completions.add(success);
+        failures.add(uncertain);
+    }
+
+    private void uncertain(String reason) { failures.forEach(callback -> callback.accept(reason)); }
 
     private void include(ServerLevel level) {
         if (!(level.getChunkSource().chunkMap.chunkScanner() instanceof IOWorker worker)) {
@@ -84,6 +92,13 @@ final class OrderCheckpoint {
         }
     }
 
+    boolean waitingForWorld() {
+        if (!witnesses.isEmpty()) {
+            return IndependentFactories.deferWhileBusy(witnesses.element().level);
+        }
+        return !scans.isEmpty() && IndependentFactories.deferWhileBusy(scans.element().level);
+    }
+
     boolean advance() {
         // Vanilla publishes a new visible holder map when the set of chunks changes.
         // Iterate the published view incrementally; never wait for chunk generation or serialization readiness.
@@ -91,14 +106,17 @@ final class OrderCheckpoint {
             var ref = witnesses.remove();
             var chunk = ref.level.getChunkSource().getChunkNow(ref.pos.x, ref.pos.z);
             if (chunk == null) {
-                uncertain.accept("订单涉及的区块已卸载 " + ref.level.dimension().location() + " " + ref.pos);
+                uncertain("订单涉及的区块已卸载 " + ref.level.dimension().location() + " " + ref.pos);
                 return true;
             }
             save(ref.level, chunk);
-            return false;
+            if (!witnesses.isEmpty() || !scans.isEmpty()) { return false; }
         }
         for (int i = 0; i < 64 && !scans.isEmpty(); i++) {
             var scan = scans.element();
+            if (IndependentFactories.deferWhileBusy(scan.level)) {
+                return false;
+            }
             if (waiting == null && !scan.holders.hasNext()) { scans.remove(); continue; }
             var holder = waiting != null ? waiting : scan.holders.next();
             waiting = null;
@@ -109,7 +127,7 @@ final class OrderCheckpoint {
             if (!(latest instanceof LevelChunk chunk) || !chunk.isUnsaved()) { continue; }
             if (!holder.isReadyForSaving()) {
                 if (++retries > 200) {
-                    uncertain.accept("扫描未知容器时区块超过 200 tick 未就绪 " + scan.level.dimension().location() + " " + chunk.getPos());
+                    uncertain("扫描未知容器时区块超过 200 tick 未就绪 " + scan.level.dimension().location() + " " + chunk.getPos());
                     return true;
                 }
                 waiting = holder;
@@ -117,7 +135,7 @@ final class OrderCheckpoint {
             }
             retries = 0;
             if (scan.level.getChunkSource().getChunkNow(chunk.getPos().x, chunk.getPos().z) != chunk) {
-                uncertain.accept("扫描未知容器时区块已卸载或更换 " + scan.level.dimension().location() + " " + chunk.getPos());
+                uncertain("扫描未知容器时区块已卸载或更换 " + scan.level.dimension().location() + " " + chunk.getPos());
                 return true;
             }
             save(scan.level, chunk);
@@ -130,7 +148,7 @@ final class OrderCheckpoint {
         }
         if (!barrier.isDone()) { return false; }
         barrier.getNow(null);
-        afterFlush.run();
+        completions.forEach(Runnable::run);
         return true;
     }
 

@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.permission;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 
 import java.lang.invoke.MethodHandles;
@@ -22,6 +23,10 @@ public final class FactorySablePacketGuard {
             Class<?> type = Class.forName("foundry.veil.api.network.handler.PacketContext");
             var playerMethod = MethodHandles.publicLookup().findVirtual(type, "player", MethodType.methodType(Player.class));
             Object actor = playerMethod.invoke(context);
+            if (actor instanceof ServerPlayer sender && PublicFactory.blocksPhysics(sender.level())) {
+                sender.displayClientMessage(net.minecraft.network.chat.Component.literal(PublicFactory.physicsMessage(sender.level())), true);
+                return false;
+            }
             return actor instanceof ServerPlayer player && FactoryProtection.canPlayerPerform(player, permission);
         } catch (Throwable error) {
             if (error instanceof Error fatal && !(fatal instanceof LinkageError)) {
@@ -42,6 +47,10 @@ public final class FactorySablePacketGuard {
             Class<?> type = Class.forName("foundry.veil.api.network.handler.PacketContext");
             var playerMethod = MethodHandles.publicLookup().findVirtual(type, "player", MethodType.methodType(Player.class));
             Object actor = playerMethod.invoke(context);
+            if (actor instanceof ServerPlayer sender && PublicFactory.blocksPhysics(sender.level())) {
+                sender.displayClientMessage(net.minecraft.network.chat.Component.literal(PublicFactory.physicsMessage(sender.level())), true);
+                return false;
+            }
             if (!(actor instanceof ServerPlayer player)) {
                 return false;
             }

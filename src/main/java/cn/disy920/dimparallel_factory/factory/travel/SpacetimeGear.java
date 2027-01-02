@@ -1,6 +1,7 @@
 package cn.disy920.dimparallel_factory.factory.travel;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
 import cn.disy920.dimparallel_factory.factory.console.ConsoleSnapshot;
@@ -119,12 +120,18 @@ public final class SpacetimeGear extends Item {
         new GearTripStatus(trip.id(), GearTripStatus.Phase.STARTED).send(player);
     }
 
-    // 待所有维度工作线程完成本服务器刻后再处理运输。
+    // 蓄力期间不读取正在更新的玩家。到期后只等出发维度交还玩家，再获取目标维度。
     public static void finishTrips(MinecraftServer server) {
         var iterator = pending.values().iterator();
         while (iterator.hasNext()) {
             var trip = iterator.next();
             var player = trip.player();
+            if (server.getTickCount() - trip.started() < WINDUP_TICKS && IndependentFactories.busy(trip.origin())) {
+                continue;
+            }
+            if (IndependentFactories.deferWhileBusy(trip.origin())) {
+                continue;
+            }
             if (server.getPlayerList().getPlayer(player.getUUID()) != player || !player.isAlive()
                     || player.serverLevel() != trip.origin() || !player.connection.isAcceptingMessages()) {
                 iterator.remove();

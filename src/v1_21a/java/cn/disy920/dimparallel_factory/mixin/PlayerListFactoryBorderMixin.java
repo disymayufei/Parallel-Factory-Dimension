@@ -2,7 +2,6 @@ package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 
-import java.util.List;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundSetBorderCenterPacket;
 import net.minecraft.network.protocol.game.ClientboundSetBorderLerpSizePacket;
@@ -14,9 +13,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.PlayerList;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -25,8 +22,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /** 拦截主世界全局广播的边界数据包，避免覆盖工厂玩家的边界。 */
 @Mixin(PlayerList.class)
 public abstract class PlayerListFactoryBorderMixin {
-    @Shadow @Final private List<ServerPlayer> players;
-
     @Redirect(method = "sendLevelInfo", at = @At(value = "INVOKE",
         target = "Lnet/minecraft/server/MinecraftServer;overworld()Lnet/minecraft/server/level/ServerLevel;"))
     private ServerLevel dimparallel_factory$initialBorder(MinecraftServer server, ServerPlayer player, ServerLevel target) {
@@ -54,7 +49,7 @@ public abstract class PlayerListFactoryBorderMixin {
             return;
         }
         ci.cancel();
-        for (ServerPlayer player : players) {
+        for (ServerPlayer player : ((PlayerList)(Object)this).getPlayers()) {
             if (!isFactory(player.serverLevel())) {
                 player.connection.send(packet);
             }

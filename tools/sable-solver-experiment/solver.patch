@@ -1,0 +1,976 @@
+diff --git a/src/dynamics/solver/staged_island_solver/init.rs b/src/dynamics/solver/staged_island_solver/init.rs
+--- a/src/dynamics/solver/staged_island_solver/init.rs
++++ b/src/dynamics/solver/staged_island_solver/init.rs
+@@ -304,6 +304,13 @@
+         self.grouped_chunk_refs.clear();
+         self.color_ranges.clear();
+         let mut next_chunk = 0usize;
++        let mut cuts = [0; 2];
++        // Impulse joints finish behind their own barrier before each contact
++        // pass. Generic multibody and soft contacts have additional writes.
++        let rigid = self.groups.len() == 1
++            && soft_bodies.is_empty()
++            && multibodies.iter().next().is_none()
++            && graph.generic().is_empty();
+ 
+         // NOTE: the SIMD builders handle per-lane active-contact counts, so a color's whole
+         //       bucket slices straight into chunks (no count grouping). Buckets arrive colors
+@@ -368,11 +375,21 @@
+             // (whole body-disjoint chunks); each ungroupable ref is its own 1-lane
+             // chunk, so it gets its own single-ref segment.
+             debug_assert_eq!(overflow_grouped_len % SIMD_WIDTH, 0);
++            if rigid {
++                overflow_grouped_len = self.overflow_plan.repack(
++                    &mut self.overflow_chunk_refs,
++                    overflow_grouped_len,
++                    self.velocity_solver.solver_bodies.vels.len(),
++                    store,
++                );
++            }
++            cuts[0] = next_chunk;
+             push_segment(
+                 &mut self.chunk_segments,
+                 &mut next_chunk,
+                 &self.overflow_chunk_refs[..overflow_grouped_len],
+             );
++            cuts[1] = next_chunk;
+             for i in overflow_grouped_len..self.overflow_chunk_refs.len() {
+                 push_segment(
+                     &mut self.chunk_segments,
+@@ -607,7 +624,26 @@
+         /*
+          * Parallel phase.
+          */
++        self.overflow_plan.clear();
++        let mut num_workers = num_workers;
++        if num_workers > 1 && rigid && set.generic_velocity_constraints.is_empty() {
++            let tail = self.groups[0].overflow.clone();
++            self.overflow_plan.build(
++                tail.clone(),
++                cuts,
++                self.velocity_solver.solver_bodies.vels.len(),
++                &self.chunk_segments,
++                store,
++            );
++            if joint_indices.is_empty() && tail.len() >= 32 {
++                num_workers = self.overflow_plan.worker_budget(num_workers, num_chunks, tail.len());
++            }
++        }
+         self.sync = StageSync::new(num_workers);
++        #[cfg(feature = "parallel")]
++        if self.overflow_plan.enabled() {
++            self.overflow_plan.report_once(num_workers, num_chunks);
++        }
+ 
+         use crate::dynamics::solver::solver_body::Slots;
+         let vs = &mut self.velocity_solver;
+@@ -615,6 +651,7 @@
+         let ctx = SharedCtx {
+             sync: &self.sync,
+             chunk_segments: &self.chunk_segments,
++            overflow_plan: &self.overflow_plan,
+             num_chunks,
+             groups: &self.groups,
+             color_ranges: &self.color_ranges,
+@@ -667,19 +704,18 @@
+         // `StageSync` advances every stage immediately (no spawning/stealing/spinning).
+         #[cfg(feature = "parallel")]
+         rayon::in_place_scope(|scope| {
+-            for worker_id in 1..num_workers {
+-                scope.spawn(move |_| {
+-                    // SAFETY: see `SharedCtx` and the per-stage comments in `run_worker`.
+-                    unsafe {
+-                        run_worker(ctx_ref, worker_id);
+-                    }
+-                });
+-            }
+-
+-            // SAFETY: see `SharedCtx` and the per-stage comments in `run_worker`.
+-            unsafe {
+-                run_worker(ctx_ref, 0);
+-            }
++            // Guard scheduling too: if it unwinds, worker 0 never starts.
++            ctx_ref.sync.guarded(|| {
++                for worker_id in 1..num_workers {
++                    scope.spawn(move |_| {
++                        // SAFETY: see SharedCtx and run_worker. Peers never
++                        // proceed past a stage with an abandoned claim.
++                        ctx_ref.sync.guarded(|| unsafe { run_worker(ctx_ref, worker_id) });
++                    });
++                }
++                // SAFETY: same contract as the spawned workers.
++                unsafe { run_worker(ctx_ref, 0) };
++            });
+         });
+ 
+         #[cfg(not(feature = "parallel"))]
+diff --git a/src/dynamics/solver/staged_island_solver/mod.rs b/src/dynamics/solver/staged_island_solver/mod.rs
+--- a/src/dynamics/solver/staged_island_solver/mod.rs
++++ b/src/dynamics/solver/staged_island_solver/mod.rs
+@@ -6,6 +6,7 @@
+ mod helpers;
+ mod init;
+ mod joints;
++mod overflow;
+ mod solve;
+ mod sync;
+ mod worker;
+@@ -171,6 +172,7 @@
+     /// The SIMD chunk layout as segments over the persistent bucket slices (and
+     /// the overflow grouper's output); resolve with [`chunk_at`].
+     chunk_segments: &'a [ChunkSegment],
++    overflow_plan: &'a overflow::OverflowPlan,
+     num_chunks: usize,
+     /// The substep solve-groups, group-major over every layout table below.
+     /// Always at least one entry; exactly one on the ungrouped fast path.
+@@ -251,6 +253,7 @@
+     /// The SIMD chunk layout: segments over the persistent bucket slices (and
+     /// over `overflow_chunk_refs`), in global chunk-id order.
+     chunk_segments: Vec<ChunkSegment>,
++    overflow_plan: overflow::OverflowPlan,
+     /// The overflow grouper's output, copied flat (the body-disjoint SIMD groups
+     /// first — a multiple of SIMD_WIDTH — then the ungroupable refs, one 1-lane
+     /// chunk each) so `chunk_segments` can point into stable storage.
+@@ -327,6 +330,7 @@
+             soft_fem: crate::dynamics::solver::soft_fem::SoftFemSet::new(),
+             velocity_solver: VelocitySolver::new(),
+             chunk_segments: Vec::new(),
++            overflow_plan: overflow::OverflowPlan::default(),
+             overflow_chunk_refs: Vec::new(),
+             color_ranges: Vec::new(),
+             groups: Vec::new(),
+diff --git a/src/dynamics/solver/staged_island_solver/overflow.rs b/src/dynamics/solver/staged_island_solver/overflow.rs
+new file mode 100644
+--- /dev/null
++++ b/src/dynamics/solver/staged_island_solver/overflow.rs
+@@ -0,0 +1,568 @@
++//! Partition complete contact chunks. Two tasks in the same stage never access
++//! the same real solver slot. The order for each slot remains the original order.
++use super::{ChunkSegment, ContactRef, ManifoldStore, SIMD_WIDTH, StageSync, chunk_at};
++use crate::alloc_prelude::*;
++use core::ops::Range;
++
++#[derive(Default)]
++pub(super) struct OverflowPlan {
++    stages: Vec<Range<usize>>,
++    tasks: Vec<Range<usize>>,
++    chunks: Vec<usize>,
++    // Retained between steps for the union-find pass, never read by workers.
++    owner: Vec<usize>,
++    nodes: Vec<Node>,
++    scratch: Vec<ContactRef>,
++}
++
++struct Node {
++    parent: usize,
++    len: usize,
++    cursor: usize,
++}
++
++fn root(nodes: &mut [Node], mut i: usize) -> usize {
++    while nodes[i].parent != i {
++        nodes[i].parent = nodes[nodes[i].parent].parent;
++        i = nodes[i].parent;
++    }
++    i
++}
++
++fn union(nodes: &mut [Node], i: usize, j: usize) {
++    let mut a = root(nodes, i);
++    let mut b = root(nodes, j);
++    if a == b {
++        return;
++    }
++    if nodes[a].len < nodes[b].len {
++        core::mem::swap(&mut a, &mut b);
++    }
++    nodes[b].parent = a;
++    nodes[a].len += nodes[b].len;
++}
++
++impl OverflowPlan {
++    pub(super) fn clear(&mut self) {
++        self.stages.clear();
++        self.tasks.clear();
++        self.chunks.clear();
++    }
++
++    pub(super) fn enabled(&self) -> bool {
++        !self.stages.is_empty()
++    }
++
++    /// Opt-in diagnostic for a test server. No global mutex or per-step I/O.
++    #[cfg(feature = "parallel")]
++    pub(super) fn report_once(&self, workers: usize, chunks: usize) {
++        use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
++        static CHECKED: AtomicBool = AtomicBool::new(false);
++        if !CHECKED.load(Relaxed)
++            && !CHECKED.swap(true, Relaxed)
++            && std::env::var("PFD_SOLVER_TRACE").as_deref() == Ok("1")
++        {
++            std::eprintln!(
++                "[sable-solver-test] parallel contact plan active: workers={workers} chunks={chunks} phases={} tasks={}",
++                self.stages.len(),
++                self.tasks.len()
++            );
++        }
++    }
++
++    // Deep piles can exhaust the mask grouper and leave hundreds of one-lane
++    // chunks. Stream independent chains side by side. Only homogeneous rows
++    // qualify: each lane keeps the same point count and every slot sees its
++    // manifolds in the original Gauss-Seidel order.
++    pub(super) fn repack(
++        &mut self,
++        refs: &mut Vec<ContactRef>,
++        packed: usize,
++        slots: usize,
++        store: &ManifoldStore,
++    ) -> usize {
++        let singles = refs.len() - packed;
++        if singles < 32 {
++            return packed;
++        }
++        let points = store.get(refs[0]).data.num_active_contacts();
++        if points == 0
++            || refs
++                .iter()
++                .any(|&r| store.get(r).data.num_active_contacts() != points)
++        {
++            return packed;
++        }
++        self.clear();
++        self.owner.resize(slots, usize::MAX);
++        if self
++            .partition(0..refs.len(), |i| [refs[i]], store)
++            .is_none()
++            || self.tasks.len() < SIMD_WIDTH * 2
++        {
++            return packed;
++        }
++        self.tasks
++            .sort_unstable_by_key(|r| (core::cmp::Reverse(r.len()), r.start));
++        let new_len: usize = self
++            .tasks
++            .chunks(SIMD_WIDTH)
++            .map(|tile| tile[0].len())
++            .sum();
++        if new_len * 4 > (packed / SIMD_WIDTH + singles) * 3 {
++            return packed;
++        }
++        self.scratch.clear();
++        self.scratch.reserve(new_len * SIMD_WIDTH);
++        for tile in self.tasks.chunks(SIMD_WIDTH) {
++            for i in 0..tile[0].len() {
++                for lane in 0..SIMD_WIDTH {
++                    let entry = match tile.get(lane) {
++                        Some(r) if i < r.len() => refs[self.chunks[r.start + i]],
++                        _ => ContactRef::PADDING,
++                    };
++                    self.scratch.push(entry);
++                }
++            }
++        }
++        // Lane zero is real since it belongs to the longest chain. No segment
++        // points into this vector until after the swap.
++        core::mem::swap(refs, &mut self.scratch);
++        refs.len()
++    }
++
++    // A busy deck can turn a large manifold count into one long dependency
++    // chain. Estimate useful width from the critical path. Keep slack for the
++    // parallel generation/writeback and the already colored constraints.
++    pub(super) fn worker_budget(&self, workers: usize, chunks: usize, tail: usize) -> usize {
++        let critical = if self.enabled() {
++            self.stages
++                .iter()
++                .map(|s| {
++                    self.tasks[s.clone()]
++                        .iter()
++                        .map(|t| t.len())
++                        .max()
++                        .unwrap_or(0)
++                })
++                .sum()
++        } else {
++            tail
++        };
++        let useful = if critical == chunks {
++            1
++        } else {
++            chunks.div_ceil(critical).saturating_mul(2)
++        };
++        workers.min(useful)
++    }
++
++    pub(super) fn build(
++        &mut self,
++        overflow: Range<usize>,
++        cuts: [usize; 2],
++        slots: usize,
++        segments: &[ChunkSegment],
++        store: &ManifoldStore,
++    ) {
++        self.clear();
++        if overflow.len() < 16 {
++            return;
++        }
++        self.owner.resize(slots, usize::MAX);
++        // A SIMD chunk can link otherwise independent bodies. If that serializes
++        // the whole range, retry at the natural packing boundaries. A barrier
++        // between phases preserves the order even when a body crosses a cut.
++        let Some(saved) = self.add_phase(overflow.clone(), segments, store) else {
++            self.clear();
++            return;
++        };
++        if saved * 4 < overflow.len()
++            && cuts
++                .iter()
++                .any(|i| *i > overflow.start && *i < overflow.end)
++        {
++            self.clear();
++            let mut first = overflow.start;
++            for end in [cuts[0], cuts[1], overflow.end] {
++                if first < end && self.add_phase(first..end, segments, store).is_none() {
++                    self.clear();
++                    return;
++                }
++                first = end;
++            }
++        }
++        if self.stages.len() == self.tasks.len() {
++            self.clear();
++        }
++    }
++
++    fn add_phase(
++        &mut self,
++        range: Range<usize>,
++        segments: &[ChunkSegment],
++        store: &ManifoldStore,
++    ) -> Option<usize> {
++        self.partition(range, |i| chunk_at(segments, i), store)
++    }
++
++    fn partition<const N: usize>(
++        &mut self,
++        range: Range<usize>,
++        refs: impl Fn(usize) -> [ContactRef; N],
++        store: &ManifoldStore,
++    ) -> Option<usize> {
++        self.owner.fill(usize::MAX);
++        self.nodes.clear();
++        for (i, chunk) in range.clone().enumerate() {
++            self.nodes.push(Node {
++                parent: i,
++                len: 1,
++                cursor: 0,
++            });
++            for id in refs(chunk) {
++                if id.is_padding() {
++                    continue;
++                }
++                for body in store.get(id).data.solver_body_ids {
++                    // Only world-attached sides skip scatter. Sleeping, fixed-
++                    // transition and kinematic slots are all treated as writes.
++                    if body == u32::MAX {
++                        continue;
++                    }
++                    let last = self.owner.get_mut(body as usize)?;
++                    if *last != usize::MAX {
++                        union(&mut self.nodes, *last, i);
++                    }
++                    *last = i;
++                }
++            }
++        }
++        let first = self.tasks.len();
++        let mut offset = self.chunks.len();
++        let mut largest = 0;
++        for (i, n) in self.nodes.iter_mut().enumerate() {
++            if n.parent == i {
++                n.cursor = offset;
++                largest = largest.max(n.len);
++                self.tasks.push(offset..offset + n.len);
++                offset += n.len;
++            }
++        }
++        self.chunks.resize(offset, 0);
++        // Stable scatter: disjoint tasks can be stolen, a task cannot be split.
++        for (i, chunk) in range.clone().enumerate() {
++            let r = root(&mut self.nodes, i);
++            self.chunks[self.nodes[r].cursor] = chunk;
++            self.nodes[r].cursor += 1;
++        }
++        self.stages.push(first..self.tasks.len());
++        Some(range.len() - largest)
++    }
++
++    #[inline]
++    pub(super) fn run(
++        &self,
++        sync: &StageSync,
++        mut stage: usize,
++        worker: usize,
++        mut visit: impl FnMut(usize),
++    ) -> usize {
++        for tasks in &self.stages {
++            // Keep a serial bridge on worker 0. This is the same publication
++            // rule as the original overflow pass, without an extra steal.
++            if tasks.len() == 1 {
++                if worker == 0 {
++                    for &chunk in &self.chunks[self.tasks[tasks.start].clone()] {
++                        visit(chunk);
++                    }
++                    sync.complete(stage, 1, 1);
++                }
++                stage = sync.sync(stage, 1);
++                continue;
++            }
++            let mut count = 0;
++            while let Some(claim) = sync.claim(stage, tasks, 1, worker) {
++                count += claim.len();
++                for i in claim {
++                    for &chunk in &self.chunks[self.tasks[i].clone()] {
++                        visit(chunk);
++                    }
++                }
++            }
++            sync.complete(stage, count, tasks.len());
++            stage = sync.sync(stage, tasks.len());
++        }
++        stage
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::geometry::{ColliderHandle, ContactManifold, ContactPair, SolverContact};
++    use crate::math::Vector;
++
++    const WORLD: u32 = u32::MAX;
++
++    #[cfg(all(feature = "parallel", panic = "unwind"))]
++    #[test]
++    fn abandoned_claim_cancels_peers_and_preserves_panic() {
++        use std::panic::{AssertUnwindSafe, catch_unwind};
++        use std::sync::{Barrier, mpsc};
++        use std::time::Duration;
++
++        // A broken gate would hang the entire test runner without a deadline.
++        let (tx, rx) = mpsc::channel();
++        let driver = std::thread::spawn(move || {
++            let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
++            for fault in [0, 1] {
++                let sync = StageSync::new(2);
++                let ready = Barrier::new(2);
++                let plan = OverflowPlan {
++                    stages: core::iter::once(0..2).collect(),
++                    tasks: vec![0..1, 1..2],
++                    chunks: vec![0, 1],
++                    ..Default::default()
++                };
++                let run = |worker| {
++                    sync.guarded(|| {
++                        plan.run(&sync, 0, worker, |_| {
++                            ready.wait(); // both workers hold a claim
++                            if worker == fault {
++                                panic!("injected after claim");
++                            }
++                        });
++                        panic!("advanced incomplete stage");
++                    });
++                };
++                let result = catch_unwind(AssertUnwindSafe(|| {
++                    pool.in_place_scope(|scope| {
++                        scope.spawn(|_| run(1));
++                        run(0);
++                    });
++                }));
++                assert_eq!(
++                    result.unwrap_err().downcast_ref::<&str>(),
++                    Some(&"injected after claim")
++                );
++                // Cancellation belongs to one step, never the Rayon pool.
++                assert_eq!(pool.install(|| StageSync::new(1).sync(0, 0)), 1);
++            }
++            tx.send(()).unwrap();
++        });
++        rx.recv_timeout(Duration::from_secs(10)).expect("worker failed to exit");
++        driver.join().unwrap();
++    }
++
++    fn fixture(edges: &[[u32; 2]]) -> (ContactPair, Vec<ContactRef>) {
++        let mut pair = ContactPair::new(ColliderHandle::invalid(), ColliderHandle::invalid());
++        let mut refs = Vec::new();
++        for (i, &ids) in edges.iter().enumerate() {
++            let mut m = ContactManifold::new();
++            m.data.solver_body_ids = ids;
++            m.data.solver_contacts.push(SolverContact {
++                anchor1: Vector::ZERO,
++                anchor2: Vector::ZERO,
++                tangent_velocity: Vector::ZERO,
++                dist: -0.01,
++                contact_id: [0],
++                #[cfg(feature = "dim3")]
++                padding: [0.0],
++            });
++            pair.rigid_mut().unwrap().manifolds.push(m);
++            refs.push(ContactRef {
++                edge: 0,
++                manifold: i as u32,
++            });
++        }
++        (pair, refs)
++    }
++
++    fn singles(refs: &[ContactRef]) -> Vec<ChunkSegment> {
++        refs.iter()
++            .enumerate()
++            .map(|(i, r)| ChunkSegment {
++                first_chunk: i as u32,
++                refs: core::ptr::from_ref(r),
++                len: 1,
++            })
++            .collect()
++    }
++
++    // Every chunk exactly once, per-slot order preserved, and even slots shared
++    // transitively or via the second side must have a single writer per phase.
++    fn assert_order(plan: &OverflowPlan, edges: &[[u32; 2]], start: usize, slots: usize) {
++        let mut seen = alloc::vec![false; edges.len()];
++        let mut last = alloc::vec![None; slots];
++        for stage in &plan.stages {
++            let mut writers = alloc::vec![None; slots];
++            for task in stage.clone() {
++                for &i in &plan.chunks[plan.tasks[task].clone()] {
++                    assert!(!seen[i] && i >= start);
++                    seen[i] = true;
++                    for body in edges[i] {
++                        if body != WORLD {
++                            let id = body as usize;
++                            assert_eq!(*writers[id].get_or_insert(task), task);
++                            if let Some(previous) = last[id] {
++                                assert!(previous < i);
++                            }
++                            last[id] = Some(i);
++                        }
++                    }
++                }
++            }
++        }
++        assert!(seen[start..].iter().all(|x| *x));
++    }
++
++    #[test]
++    fn independent_chains_and_joining_phases() {
++        let edges: Vec<_> = (0..100)
++            .map(|i| {
++                if (4..36).contains(&i) {
++                    [i % 4, (i + 1) % 4]
++                } else {
++                    [WORLD, i % 4]
++                }
++            })
++            .collect();
++        let (mut pair, refs) = fixture(&edges);
++        let store = ManifoldStore::new(core::iter::once(&mut pair));
++        let mut plan = OverflowPlan::default();
++        plan.build(4..100, [36, 68], 4, &singles(&refs), &store);
++        assert!(plan.enabled());
++        assert_eq!(plan.stages.len(), 3);
++        assert_order(&plan, &edges, 4, 4);
++        plan.clear();
++        plan.build(4..36, [4, 36], 4, &singles(&refs), &store);
++        assert!(!plan.enabled());
++        assert_eq!(plan.worker_budget(8, 32, 32), 1);
++    }
++
++    #[test]
++    fn repacking_partial_tiles_preserves_every_slot_sequence() {
++        let edges: Vec<_> = (0..32)
++            .flat_map(|i| {
++                (0..SIMD_WIDTH as u32 * 2 + 3)
++                    .filter(move |&b| i < 32 - b % 5)
++                    .map(|b| [b, WORLD])
++            })
++            .collect();
++        let slots = SIMD_WIDTH * 2 + 3;
++        let (mut pair, mut refs) = fixture(&edges);
++        let store = ManifoldStore::new(core::iter::once(&mut pair));
++        let mut plan = OverflowPlan::default();
++        let n = plan.repack(&mut refs, 0, slots, &store);
++        assert!(n != 0 && n == refs.len());
++        assert_eq!(n % SIMD_WIDTH, 0);
++        assert!(n / SIMD_WIDTH < edges.len());
++        assert_eq!(refs.iter().filter(|r| !r.is_padding()).count(), edges.len());
++        let mut actual = alloc::vec![Vec::new(); slots];
++        for row in refs.chunks(SIMD_WIDTH) {
++            let mut bodies = alloc::vec![false; slots];
++            assert!(!row[0].is_padding());
++            for &r in row.iter().filter(|r| !r.is_padding()) {
++                let slot = edges[r.manifold as usize][0] as usize;
++                assert!(!bodies[slot]);
++                bodies[slot] = true;
++                actual[slot].push(r.manifold);
++            }
++        }
++        for (id, list) in actual.iter().enumerate() {
++            let expected: Vec<_> = edges
++                .iter()
++                .enumerate()
++                .filter(|(_, ids)| ids[0] as usize == id)
++                .map(|(i, _)| i as u32)
++                .collect();
++            assert_eq!(*list, expected);
++        }
++    }
++
++    #[test]
++    fn unknown_or_tiny_layouts_use_the_original_solver() {
++        let mut edges: Vec<_> = (0..64).map(|i| [WORLD, i % 12]).collect();
++        edges[62][1] = 12;
++        let (mut pair, mut refs) = fixture(&edges);
++        let store = ManifoldStore::new(core::iter::once(&mut pair));
++        let mut plan = OverflowPlan::default();
++        let original = refs.clone();
++        assert_eq!(plan.repack(&mut refs, 0, 12, &store), 0);
++        assert_eq!(refs, original);
++        plan.build(0..64, [16, 32], 12, &singles(&refs), &store);
++        assert!(!plan.enabled());
++        plan.build(0..60, [16, 32], 12, &singles(&refs), &store);
++        assert!(plan.enabled());
++        plan.build(0..8, [0, 8], 12, &singles(&refs), &store);
++        assert!(!plan.enabled());
++    }
++
++    #[cfg(feature = "parallel")]
++    #[test]
++    fn work_stealing_visits_each_chunk_once_per_pass() {
++        use core::sync::atomic::{AtomicUsize, Ordering};
++        let edges: Vec<_> = (0..96)
++            .map(|i| {
++                if (32..64).contains(&i) {
++                    [i % 8, (i + 1) % 8]
++                } else {
++                    [i % 8, WORLD]
++                }
++            })
++            .collect();
++        let (mut pair, refs) = fixture(&edges);
++        let store = ManifoldStore::new(core::iter::once(&mut pair));
++        let mut plan = OverflowPlan::default();
++        plan.build(0..96, [32, 64], 8, &singles(&refs), &store);
++        assert_eq!(plan.stages.len(), 3);
++        for workers in [2, 4, 7] {
++            let sync = StageSync::new(workers);
++            let visits: Vec<_> = (0..96).map(|_| AtomicUsize::new(0)).collect();
++            let run = |worker| {
++                let mut stage = 0;
++                for pass in 0..64 {
++                    if (pass + worker) % 9 == 0 {
++                        std::thread::yield_now();
++                    }
++                    stage = plan.run(&sync, stage, worker, |id| {
++                        visits[id].fetch_add(1, Ordering::Relaxed);
++                    });
++                }
++            };
++            std::thread::scope(|scope| {
++                for worker in 1..workers {
++                    scope.spawn(move || run(worker));
++                }
++                run(0);
++            });
++            assert!(visits.iter().all(|c| c.load(Ordering::Relaxed) == 64));
++        }
++    }
++
++    #[test]
++    fn shuffled_slot_graphs_and_plan_reuse() {
++        let mut plan = OverflowPlan::default();
++        let mut seed = 57u32;
++        for round in 0..120 {
++            let mut edges = Vec::new();
++            for i in 0..(96 + round) {
++                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
++                let a = (seed >> 9) % 128;
++                let b = if i % 4 == 0 {
++                    WORLD
++                } else {
++                    a ^ (1 << (seed % 3))
++                };
++                edges.push(if i % 3 == 0 { [a, b] } else { [b, a] });
++            }
++            let (mut pair, refs) = fixture(&edges);
++            let store = ManifoldStore::new(core::iter::once(&mut pair));
++            plan.clear();
++            plan.build(0..edges.len(), [32, 64], 128, &singles(&refs), &store);
++            assert!(plan.enabled());
++            assert_order(&plan, &edges, 0, 128);
++        }
++    }
++}
+diff --git a/src/dynamics/solver/staged_island_solver/solve.rs b/src/dynamics/solver/staged_island_solver/solve.rs
+--- a/src/dynamics/solver/staged_island_solver/solve.rs
++++ b/src/dynamics/solver/staged_island_solver/solve.rs
+@@ -288,48 +288,50 @@
+         }
+     }
+ 
+-    // Overflow + generic contacts, solved exclusively by worker 0. Unlike the
+-    // joint overflow stage this one is unconditional: it doubles as the pass'
+-    // trailing barrier so every worker leaves solve_pass in lockstep.
+-    if worker_id == 0 {
+-        for chunk_id in group.overflow.clone() {
+-            solve_chunk(chunk_id);
+-        }
+-
+-        // The serial tail of the soft contacts.
+-        if has_soft_contacts {
+-            let soft = &mut unsafe {ctx.soft_constraints.claimed()};
+-            let solver_bodies = &mut unsafe { ctx.solver_bodies.claimed() };
+-            for chunk in soft.groups[group_index].contact_serial.clone() {
+-                soft.solve_contact_chunk(
+-                    chunk,
+-                    solver_bodies,
+-                    params,
+-                    wo_bias,
+-                    soft_update,
+-                    soft_warmstart.is_some(),
+-                );
+-            }
+-        }
+-
+-        if has_generic_contacts {
+-            let jac = ctx.contact_jacobians;
+-            for c in unsafe { ctx.generic_contacts.range_mut(0..ctx.generic_contacts.len()) } {
+-                if wo_bias {
+-                    c.remove_cfm_and_bias_from_rhs();
++    // The rigid-only plan retains the trailing barrier and per-slot solve order.
++    if ctx.overflow_plan.enabled() {
++        stage = ctx.overflow_plan.run(sync, stage, worker_id, solve_chunk);
++    } else {
++        if worker_id == 0 {
++            for chunk_id in group.overflow.clone() {
++                solve_chunk(chunk_id);
++            }
++
++            // The serial tail of the soft contacts.
++            if has_soft_contacts {
++                let soft = &mut unsafe {ctx.soft_constraints.claimed()};
++                let solver_bodies = &mut unsafe { ctx.solver_bodies.claimed() };
++                for chunk in soft.groups[group_index].contact_serial.clone() {
++                    soft.solve_contact_chunk(
++                        chunk,
++                        solver_bodies,
++                        params,
++                        wo_bias,
++                        soft_update,
++                        soft_warmstart.is_some(),
++                    );
+                 }
+-                c.solve(
+-                    jac,
+-                    &mut unsafe { ctx.solver_bodies.claimed() },
+-                    unsafe { &mut *ctx.generic_vels },
+-                    true,
+-                    solve_friction,
+-                );
+-            }
+-        }
+-        sync.complete(stage, 1, 1);
+-    }
+-    stage = sync.sync(stage, 1);
++            }
++
++            if has_generic_contacts {
++                let jac = ctx.contact_jacobians;
++                for c in unsafe { ctx.generic_contacts.range_mut(0..ctx.generic_contacts.len()) } {
++                    if wo_bias {
++                        c.remove_cfm_and_bias_from_rhs();
++                    }
++                    c.solve(
++                        jac,
++                        &mut unsafe { ctx.solver_bodies.claimed() },
++                        unsafe { &mut *ctx.generic_vels },
++                        true,
++                        solve_friction,
++                    );
++                }
++            }
++            sync.complete(stage, 1, 1);
++        }
++        stage = sync.sync(stage, 1);
++    }
+ 
+     if has_soft && ctx.base_params.soft_bodies.resweep_strain < Real::MAX {
+         // Second sweep of the strained soft constraints after the contacts (already updated and
+diff --git a/src/dynamics/solver/staged_island_solver/sync.rs b/src/dynamics/solver/staged_island_solver/sync.rs
+--- a/src/dynamics/solver/staged_island_solver/sync.rs
++++ b/src/dynamics/solver/staged_island_solver/sync.rs
+@@ -4,6 +4,9 @@
+ use crate::alloc_prelude::*;
+ use core::ops::Range;
+ use core::sync::atomic::{AtomicUsize, Ordering};
++
++#[cfg(feature = "parallel")]
++struct Cancelled;
+ 
+ /// The packed cursor's integer type: 64 bits wherever the target has 64-bit atomics, which
+ /// is every target the parallel solver can run on (`parallel` implies `std`). The small
+@@ -47,6 +50,8 @@
+     /// Work units of the published stage completed so far. The stage advances
+     /// when this reaches the stage's total (every unit claimed *and* executed).
+     completed: AtomicUsize,
++    #[cfg(feature = "parallel")]
++    cancelled: core::sync::atomic::AtomicBool,
+     cursors: Vec<PaddedCursor>,
+ }
+ 
+@@ -57,9 +62,25 @@
+             published: AtomicUsize::new(0),
+             advance_ticket: AtomicUsize::new(0),
+             completed: AtomicUsize::new(0),
++            #[cfg(feature = "parallel")]
++            cancelled: core::sync::atomic::AtomicBool::new(false),
+             cursors: (0..num_workers)
+                 .map(|_| PaddedCursor(AtomicCursor::new(0)))
+                 .collect(),
++        }
++    }
++
++    /// A lost claim can never finish. Let Rayon join all workers and propagate
++    /// the original panic, without publishing a partially written stage.
++    #[cfg(feature = "parallel")]
++    pub(super) fn guarded(&self, worker: impl FnOnce()) {
++        use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
++        if let Err(payload) = catch_unwind(AssertUnwindSafe(worker)) {
++            if payload.is::<Cancelled>() {
++                return;
++            }
++            self.cancelled.store(true, Ordering::Release);
++            resume_unwind(payload);
+         }
+     }
+ 
+@@ -118,6 +139,12 @@
+             core::hint::spin_loop();
+             spins += 1;
+             if spins > 10_000 {
++                // Poll on the slow path only. Unwind to this worker's guard
++                // without invoking the panic hook a second time.
++                #[cfg(feature = "parallel")]
++                if self.cancelled.load(Ordering::Acquire) {
++                    std::panic::resume_unwind(Box::new(Cancelled));
++                }
+                 // Only reachable with >1 worker (a single worker never waits on
+                 // another), so `std` is always available here in practice; the
+                 // `alloc`-only build still needs this to compile.
+diff --git a/src/dynamics/solver/staged_island_solver/worker.rs b/src/dynamics/solver/staged_island_solver/worker.rs
+--- a/src/dynamics/solver/staged_island_solver/worker.rs
++++ b/src/dynamics/solver/staged_island_solver/worker.rs
+@@ -538,52 +538,57 @@
+                     stage = sync.sync(stage, color.len());
+                 }
+ 
+-                // Overflow + generic (multibody) contacts, exclusively on worker 0
+-                // (fused update + warmstart, like the colored chunks above).
+-                if worker_id == 0 {
+-                    for chunk_id in group.overflow.clone() {
+-                        let solver_bodies = &mut unsafe { ctx.solver_bodies.claimed() };
+-                        #[cfg(feature = "dim3")]
+-                        if ctx.use_twist {
+-                            let builder = unsafe { &*ctx.twist_builders.add(chunk_id) };
+-                            let constraint = unsafe { &mut *ctx.twist_constraints.add(chunk_id) };
+-                            builder.update(
+-                                params,
+-                                solved_dt,
+-                                solver_bodies,
+-                                unsafe { &*ctx.multibodies },
+-                                constraint,
++                // The fused update and warmstart touch the same body slots as the solve.
++                let warm_chunk = |chunk_id: usize| {
++                    let solver_bodies = &mut unsafe { ctx.solver_bodies.claimed() };
++                    #[cfg(feature = "dim3")]
++                    if ctx.use_twist {
++                        let builder = unsafe { &*ctx.twist_builders.add(chunk_id) };
++                        let constraint = unsafe { &mut *ctx.twist_constraints.add(chunk_id) };
++                        builder.update(
++                            params,
++                            solved_dt,
++                            solver_bodies,
++                            unsafe { &*ctx.multibodies },
++                            constraint,
++                        );
++                        constraint.warmstart(solver_bodies);
++                    }
++                    if !ctx.use_twist {
++                        let builder = unsafe { &*ctx.coulomb_builders.add(chunk_id) };
++                        let constraint = unsafe { &mut *ctx.coulomb_constraints.add(chunk_id) };
++                        builder.update(
++                            params,
++                            solved_dt,
++                            solver_bodies,
++                            unsafe { &*ctx.multibodies },
++                            constraint,
++                        );
++                        constraint.warmstart(solver_bodies);
++                    }
++                };
++                if ctx.overflow_plan.enabled() {
++                    stage = ctx.overflow_plan.run(sync, stage, worker_id, warm_chunk);
++                } else {
++                    if worker_id == 0 {
++                        for chunk_id in group.overflow.clone() {
++                            warm_chunk(chunk_id);
++                        }
++                        for (builder, c) in ctx.generic_contact_builders
++                            .iter()
++                            .zip(unsafe {ctx.generic_contacts.range_mut(0..ctx.generic_contacts.len())})
++                        {
++                            builder.update(params, solved_dt, &ctx.solver_bodies, unsafe {&*ctx.multibodies}, c);
++                            c.warmstart(
++                                ctx.contact_jacobians,
++                                &mut unsafe {ctx.solver_bodies.claimed()},
++                                unsafe {&mut *ctx.generic_vels},
+                             );
+-                            constraint.warmstart(solver_bodies);
+-                        }
+-                        if !ctx.use_twist {
+-                            let builder = unsafe { &*ctx.coulomb_builders.add(chunk_id) };
+-                            let constraint = unsafe { &mut *ctx.coulomb_constraints.add(chunk_id) };
+-                            builder.update(
+-                                params,
+-                                solved_dt,
+-                                solver_bodies,
+-                                unsafe { &*ctx.multibodies },
+-                                constraint,
+-                            );
+-                            constraint.warmstart(solver_bodies);
+-                        }
+-                    }
+-
+-                    for (builder, c) in ctx.generic_contact_builders
+-                        .iter()
+-                        .zip(unsafe {ctx.generic_contacts.range_mut(0..ctx.generic_contacts.len())})
+-                    {
+-                        builder.update(params, solved_dt, &ctx.solver_bodies, unsafe {&*ctx.multibodies}, c);
+-                        c.warmstart(
+-                            ctx.contact_jacobians,
+-                            &mut unsafe {ctx.solver_bodies.claimed()},
+-                            unsafe {&mut *ctx.generic_vels},
+-                        );
+-                    }
+-                    sync.complete(stage, 1, 1);
+-                }
+-                stage = sync.sync(stage, 1);
++                        }
++                        sync.complete(stage, 1, 1);
++                    }
++                    stage = sync.sync(stage, 1);
++                }
+             }
+ 
+             /*

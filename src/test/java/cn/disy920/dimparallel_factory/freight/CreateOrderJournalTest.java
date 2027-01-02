@@ -37,7 +37,7 @@ class CreateOrderJournalTest {
         }
         var restored = new CreateOrderJournal(dir);
         Set<UUID> pending = new HashSet<>();
-        while (restored.queued() > 0) { assertTrue(pending.add(restored.poll())); }
+        for (var order : restored.pendingOrders()) { assertTrue(pending.add(order.getUUID("id"))); }
         assertEquals(ids, pending);
         assertEquals(10, restored.recent(owner, false).size());
         assertTrue(restored.recent(UUID.randomUUID(), false).isEmpty());
@@ -52,8 +52,57 @@ class CreateOrderJournalTest {
             journal = new CreateOrderJournal(dir);
             assertEquals("review", journal.get(id).getString("state"));
             assertEquals(id, journal.recent(null, true).getFirst().getUUID("id"));
-            assertEquals(0, journal.queued());
+            assertTrue(journal.pendingOrders().isEmpty());
         }
+    }
+
+    @Test void stagedPulsesAreBoundedAndCannotResurrectPackingOrReview() throws Exception {
+        var journal = new CreateOrderJournal(dir);
+        var data = new CompoundTag();
+        data.putBoolean("redstone", true);
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < 19; i++) { ids.add(journal.enqueuePulse(data, 7)); }
+        assertEquals(3, new CreateOrderJournal(dir).pendingOrders().size());
+        journal.persistPulses(6);
+        assertEquals(3, new CreateOrderJournal(dir).pendingOrders().size());
+        journal.transition(ids.getFirst(), "packing", "", null);
+        journal.transition(ids.get(1), "short", "empty", null);
+        journal.persistPulses(7);
+        var restored = new CreateOrderJournal(dir);
+        assertEquals(17, restored.pendingOrders().size());
+        assertEquals("review", restored.get(ids.getFirst()).getString("state"));
+        assertEquals("short", restored.get(ids.get(1)).getString("state"));
+        assertThrows(IOException.class, () -> restored.transition(ids.getFirst(), "packing", "forbidden", null));
+        assertThrows(IllegalArgumentException.class, () -> journal.enqueuePulse(request(UUID.randomUUID()), 8));
+    }
+
+    @Test void zeroStagingWritesEveryPulseBeforeDispatch(@TempDir Path root) throws Exception {
+        var journal = new CreateOrderJournal(root, 0);
+        var data = new CompoundTag();
+        data.putBoolean("redstone", true);
+        var id = journal.enqueuePulse(data, 10);
+        assertEquals(id, new CreateOrderJournal(root).pendingOrders().getFirst().getUUID("id"));
+    }
+
+    @Test void expiryRacingWithThePackingFenceCannotRestoreAQueuedRecord() throws Exception {
+        var journal = new CreateOrderJournal(dir);
+        var data = new CompoundTag();
+        data.putBoolean("redstone", true);
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < 16; i++) { ids.add(journal.enqueuePulse(data, i)); }
+        var start = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(5)) {
+            List<Future<?>> tasks = new ArrayList<>();
+            tasks.add(pool.submit(() -> { start.await(); journal.persistPulses(Long.MAX_VALUE); return null; }));
+            for (var id : ids) {
+                tasks.add(pool.submit(() -> { start.await(); journal.transition(id, "packing", "", null); return null; }));
+            }
+            start.countDown();
+            for (var task : tasks) { task.get(); }
+        }
+        var restored = new CreateOrderJournal(dir);
+        assertTrue(restored.pendingOrders().isEmpty());
+        for (var id : ids) { assertEquals("review", restored.get(id).getString("state")); }
     }
 
     @Test void failedCommitCannotPublishSuccessfulReceipt() throws Exception {

@@ -62,7 +62,18 @@ public final class FactoryService {
         return new FactoryService(path, FactoryStore.load(path));
     }
 
+    public synchronized boolean createPublic() throws IOException {
+        if (registry.ownerOf(PublicFactory.ID).isPresent()) {
+            return false;
+        }
+        mutate(candidate -> candidate.register(PublicFactory.ID, PublicFactory.OWNER));
+        return true;
+    }
+
     public synchronized void register(String dimension, UUID owner) throws IOException {
+        if (PublicFactory.ID.equals(dimension) || PublicFactory.OWNER.equals(owner)) {
+            throw new IllegalArgumentException("请使用 /factory create-public 创建公共工厂。");
+        }
         if (ResourceLocation.tryParse(dimension) == null || !dimension.contains(":")) {
             throw new IllegalArgumentException("Invalid factory dimension ID");
         }
@@ -186,6 +197,9 @@ public final class FactoryService {
     public int slot(String id) { return registry.slot(id); }
 
     public synchronized Optional<String> unlockForPressure(String source, java.util.function.Predicate<String> occupied) throws IOException {
+        if (PublicFactory.ID.equals(source)) {
+            return Optional.empty();
+        }
         UUID owner = registry.ownerOf(source).orElseThrow();
         int next = registry.ownedFactories(owner).size() + 1;
         if (next > FactoryRegistry.MAX_FACTORIES) {

@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.mixin;
 
+import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 import cn.disy920.dimparallel_factory.factory.permission.FactoryProtection;
 
@@ -26,11 +27,12 @@ public abstract class SimulatedStaffSessionProtectionMixin {
 
     @Inject(method = "tick", at = @At("HEAD"), remap = false)
     private void dimparallel_factory$revokeDrags(CallbackInfo ci) {
-        if (!cn.disy920.dimparallel_factory.core.DimensionTickCoordinator.serverFeaturesEnabled() || !(level.getChunkSource().getGenerator() instanceof FactoryChunkGenerator)) {
+        if (!DimensionTickCoordinator.serverFeaturesEnabled() || !(level.getChunkSource().getGenerator() instanceof FactoryChunkGenerator)) {
             return;
         }
         for (UUID id : new ArrayList<>(draggingSessions.keySet())) {
-            var player = level.getServer().getPlayerList().getPlayer(id);
+            var player = DimensionTickCoordinator.isParallelThread()
+                ? DimensionTickCoordinator.trackedPlayerOnWorker(level, id) : level.getServer().getPlayerList().getPlayer(id);
             if (player == null || player.serverLevel() != level || !FactoryProtection.canPlayerPerformAt(level, player, "sable_gizmo")) {
                 stopDragging(id);
             }

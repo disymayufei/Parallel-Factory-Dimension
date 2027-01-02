@@ -1,0 +1,25 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+def dir = file(providers.gradleProperty('probeDir').getOrElse('run'))
+dependencies {
+    compileOnly fileTree(new File(dir, 'mods'))
+    fileTree(new File(dir, 'mods')).matching { include 'sable-neoforge-*.jar' }.each { sable ->
+        compileOnly files(zipTree(sable).matching {
+            include 'META-INF/jarjar/sable-companion-*.jar', 'META-INF/jarjar/veil-neoforge-*.jar'
+        })
+    }
+}
+neoForge {
+    version = '21.1.234'
+    runs {
+        server {
+            server()
+            programArgument '--nogui'
+            gameDirectory = dir
+        }
+    }
+    mods { voxel_probe { sourceSet sourceSets.main } }
+}

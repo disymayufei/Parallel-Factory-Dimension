@@ -1,0 +1,72 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+sourceSets.main.java.srcDirs = ['src']
+sourceSets.main.resources.srcDirs = ['resources']
+
+def sandbox = file('run')
+def label = providers.gradleProperty('label').getOrElse('default')
+if (!(label ==~ /[a-zA-Z0-9_-]+/)) {
+    throw new GradleException('Invalid test world name')
+}
+def probeJvm = providers.gradleProperty('probeJava').getOrElse('21').toInteger()
+
+neoForge {
+    version = '21.1.233'
+    runs {
+        server {
+            server()
+            gameDirectory = sandbox
+            programArgument '--nogui'
+            programArgument '--world'
+            programArgument "test_${label}"
+            systemProperty 'tickbench', 'disposable'
+            providers.gradlePropertiesPrefixedBy('probe.').get().each { k, v ->
+                systemProperty k, v
+            }
+            jvmArgument '-Xms3G'
+            jvmArgument '-Xmx6G'
+            jvmArgument '-XX:ActiveProcessorCount=12'
+            jvmArgument '-XX:+UseG1GC'
+            jvmArgument '-XX:+DisableExplicitGC'
+            if (probeJvm == 25) {
+                jvmArgument '--enable-native-access=ALL-UNNAMED'
+                jvmArgument '--sun-misc-unsafe-memory-access=allow'
+                jvmArgument '-XX:+UseCompactObjectHeaders'
+                jvmArgument '-XX:+UseStringDeduplication'
+            }
+        }
+    }
+    mods { tick_probe { sourceSet sourceSets.main } }
+}
+
+dependencies {
+    compileOnly fileTree('run/mods') { include '*.jar' }
+    fileTree('run/mods').matching { include 'create-1*.jar' }.each { create ->
+        compileOnly files(zipTree(create).matching { include 'META-INF/jarjar/*.jar' })
+    }
+}
+
+tasks.named('runServer', JavaExec) {
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(probeJvm)
+    }
+    doFirst {
+        if (!new File(sandbox, '.tick-test-only').isFile() ||
+                new File(sandbox, "test_${label}").exists()) {
+            throw new GradleException('Use a marked disposable instance and a fresh -Plabel')
+        }
+        def settings = new Properties()
+        new File(sandbox, 'server.properties').withReader('UTF-8') { settings.load(it) }
+        if (settings['server-ip'] != '127.0.0.1' || settings['server-port'] != '0' ||
+                settings['enable-rcon'] != 'false' || settings['enable-query'] != 'false') {
+            throw new GradleException('Use loopback with an ephemeral port and no RCON or query')
+        }
+    }
+}
+
+tasks.named('jar') { enabled = false }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }

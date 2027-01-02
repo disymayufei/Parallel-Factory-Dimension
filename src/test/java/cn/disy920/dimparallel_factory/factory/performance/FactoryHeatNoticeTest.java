@@ -29,6 +29,14 @@ class FactoryHeatNoticeTest {
     }
 
     @Test
+    void relockNoticeIncludesTheTriggerAndActualDuration() {
+        var detail = "试运行连续超过 60 ms 达 5.07 秒，本次 62.50 ms";
+        var notice = FactoryHeatControl.notice(FactoryHeat.Stage.LOCKED, owner, owner, "Disy920", "精炼厂", detail);
+        assertEquals("检测到你的精炼厂负载极高，已暂时冻结（" + detail + "）", notice.getString());
+        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED), notice.getStyle().getColor());
+    }
+
+    @Test
     void fullSpeedTrialKeepsItsLiveTimer() {
         var progress = "全速试运行 · 连续低于 35 ms：3 / 5 秒";
         var notice = FactoryHeatControl.notice(FactoryHeat.Stage.TEST_FULL, owner, owner, "Disy920", "精炼厂", progress);

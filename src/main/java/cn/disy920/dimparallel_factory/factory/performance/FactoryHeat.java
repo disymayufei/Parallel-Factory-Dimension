@@ -2,6 +2,7 @@ package cn.disy920.dimparallel_factory.factory.performance;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Locale;
 
 /** 状态机在服务器主线程运行，时间以服务器实际运行的纳秒数计量。 */
 public final class FactoryHeat {
@@ -14,6 +15,11 @@ public final class FactoryHeat {
         Stage(int divisor, String label) { this.divisor = divisor; this.label = label; }
 
         boolean trial() { return this == TEST_LOW || this == TEST_HALF || this == TEST_FULL; }
+
+        boolean recordsCost(boolean running, boolean allowed) {
+            // 冻结后保留最后的采样窗口，试运行期间仅统计实际模拟的 tick。
+            return this != LOCKED && (!trial() || (running && allowed));
+        }
     }
     private record Reading(long time, long cost) {}
     private final ArrayDeque<Reading> window = new ArrayDeque<>();
@@ -21,13 +27,19 @@ public final class FactoryHeat {
     private final long[] testBatch = new long[20];
     private long total, hot30=-1, hot40=-1, hot50=-1, hot60=-1, cool=-1;
     private boolean counted;
-    private int samples, severe;
+    private int samples;
+    private String lockDetail = Stage.LOCKED.label;
     private Stage stage;
     FactoryHeat(boolean locked) { stage = locked ? Stage.LOCKED : Stage.NORMAL; }
 
     Stage stage() { return stage; }
 
+    String lockDetail() { return lockDetail; }
+
     String description(long now) {
+        if (stage.trial() && hot60 >= 0) {
+            return stage.label + " · 超过 60 ms " + (now-hot60)/SECOND + " / 5 秒";
+        }
         if (stage == Stage.TEST_FULL) {
             return stage.label + " · 连续低于 35 ms：" +
                 (cool < 0 ? 0 : Math.min(5,(now-cool)/SECOND)) + " / 5 秒";
@@ -44,7 +56,7 @@ public final class FactoryHeat {
     void interrupt() {
         hot30=hot40=hot50=hot60=cool=-1;
         counted=false;
-        samples=severe=0;
+        samples=0;
         window.clear(); bursts.clear(); total=0;
     }
 
@@ -53,7 +65,14 @@ public final class FactoryHeat {
             throw new IllegalStateException("工厂未锁定或已在试运行");
         }
         interrupt();
+        lockDetail = Stage.LOCKED.label;
         stage=Stage.TEST_LOW;
+    }
+
+    private void lock(String reason, long cost) {
+        lockDetail = reason + String.format(Locale.ROOT, "，本次 %.2f ms", cost / (double)MS);
+        stage = Stage.LOCKED;
+        interrupt();
     }
 
     private static long since(boolean condition, long start, long now) {
@@ -69,11 +88,18 @@ public final class FactoryHeat {
             return;
         }
         if (stage.trial()) {
-            severe = cost > 60*MS ? severe+1 : 0;
-            if (severe >= 2) { stage=Stage.LOCKED; interrupt(); return; }
+            // 仅实际执行模拟的 tick 会到达这里，降频跳过的 tick 不参与均值和连续超时判定。
+            hot60 = since(cost > 60*MS, hot60, now);
+            if (elapsed(now, hot60, 5)) {
+                lock(String.format(Locale.ROOT, "试运行连续超过 60 ms 达 %.2f 秒", (now-hot60)/(double)SECOND), cost);
+                return;
+            }
             if (stage == Stage.TEST_FULL) {
                 cool=since(cost < 35*MS,cool,now);
-                if (elapsed(now,cool,5)) { stage=Stage.NORMAL; interrupt(); }
+                if (elapsed(now,cool,5)) {
+                    stage=Stage.NORMAL;
+                    interrupt();
+                }
             } else {
                 testBatch[samples++]=cost;
                 if (samples == testBatch.length) {
@@ -102,8 +128,14 @@ public final class FactoryHeat {
         while (!bursts.isEmpty() && bursts.getFirst()<now-60*SECOND) bursts.removeFirst();
         while (!window.isEmpty() && window.getFirst().time()<now-60*SECOND) total-=window.removeFirst().cost();
         window.addLast(new Reading(now,cost)); total+=cost;
-        if (elapsed(now,hot50,60) || bursts.size()>=4 && total>35*MS*window.size()) {
-            stage=Stage.LOCKED; interrupt(); return;
+        if (elapsed(now,hot50,60)) {
+            lock(String.format(Locale.ROOT, "连续达到 50 ms 已持续 %.2f 秒", (now-hot50)/(double)SECOND), cost);
+            return;
+        }
+        if (bursts.size()>=4 && total>35*MS*window.size()) {
+            lock(String.format(Locale.ROOT, "60 秒内 %d 次超过 60 ms 持续逾 2 秒，平均 %.2f ms",
+                bursts.size(),total/(double)window.size()/MS), cost);
+            return;
         }
         if (elapsed(now,hot50,15)) {
             stage=Stage.LOW;

@@ -27,6 +27,14 @@ public final class DimParallelConfig {
 
 	public static volatile boolean enabled = true;
 	public static volatile boolean enabledInSingleplayer = false;
+	public static volatile boolean isolatedFactoryTicks = false;
+	public static volatile boolean independentFactoryTicks = false;
+	public static volatile boolean independentPlayerTicks = false;
+	public static volatile boolean cacheBlockEntityTickerPositions = true;
+	public static volatile boolean overlapChunkWrites = true;
+	public static volatile boolean overlapFactoryDataWrites = true;
+	public static volatile int factoryRedstoneMemoryOrders = 16;
+	public static volatile int factoryTransferBufferItems = 64;
 	public static volatile int maxThreads = -1;
 	public static volatile int maxChainedNeighborUpdates = 1000000;
 	public static volatile int maxLoadedFactories = 20;
@@ -39,6 +47,14 @@ public final class DimParallelConfig {
 		Properties defaults = new Properties();
 		defaults.setProperty("enabled", "true");
 		defaults.setProperty("enabledInSingleplayer", "false");
+		defaults.setProperty("isolatedFactoryTicks", "false");
+		defaults.setProperty("independentFactoryTicks", "false");
+		defaults.setProperty("independentPlayerTicks", "false");
+		defaults.setProperty("cacheBlockEntityTickerPositions", "true");
+		defaults.setProperty("overlapChunkWrites", "true");
+		defaults.setProperty("overlapFactoryDataWrites", "true");
+		defaults.setProperty("factoryRedstoneMemoryOrders", "16");
+		defaults.setProperty("factoryTransferBufferItems", "64");
 		defaults.setProperty("maxThreads", "-1");
 		defaults.setProperty("maxChainedNeighborUpdates", "1000000");
 		defaults.setProperty("maxLoadedFactories", "20");
@@ -60,12 +76,30 @@ public final class DimParallelConfig {
 		try (java.io.Reader reader = Files.newBufferedReader(file)) {
 			loaded.load(reader);
 		} catch (IOException e) {
-			LOGGER.warn("[dimparallel_factory] Could not read config, using defaults", e);
+			loaded.setProperty("factoryTransferBufferItems", "0");
+			LOGGER.warn("[dimparallel_factory] Could not read config, disabling buffered belt transfers", e);
 		}
 
 		// 旧版本的 deferUnloadedChunkReads、handoffQueue 配置项已停用。Properties 会忽略未知键，因此旧配置文件仍可使用。
 		enabled = bool(loaded.getProperty("enabled", defaults.getProperty("enabled")), true);
 		enabledInSingleplayer = bool(loaded.getProperty("enabledInSingleplayer", "false"), false);
+		isolatedFactoryTicks = bool(loaded.getProperty("isolatedFactoryTicks", "false"), false);
+		if (isolatedFactoryTicks) {
+			LOGGER.info("[dimparallel_factory] Isolated factory ticks: only empty factories without shared routes can run in parallel");
+		}
+		independentFactoryTicks = bool(loaded.getProperty("independentFactoryTicks", "false"), false);
+		independentPlayerTicks = bool(loaded.getProperty("independentPlayerTicks", "false"), false);
+		cacheBlockEntityTickerPositions = bool(loaded.getProperty("cacheBlockEntityTickerPositions", "true"), true);
+		overlapChunkWrites = bool(loaded.getProperty("overlapChunkWrites", "true"), true);
+		overlapFactoryDataWrites = bool(loaded.getProperty("overlapFactoryDataWrites", "true"), true);
+		factoryRedstoneMemoryOrders = Math.clamp(ints(loaded.getProperty("factoryRedstoneMemoryOrders", "16"), 16), 0, 16);
+		// An explicit invalid limit fails closed. Only a missing setting uses the default.
+		factoryTransferBufferItems = Math.clamp(ints(loaded.getProperty("factoryTransferBufferItems",
+			defaults.getProperty("factoryTransferBufferItems")), 0), 0, 64);
+		if (factoryTransferBufferItems > 0) {
+			LOGGER.warn("[dimparallel_factory] Buffered belt items up to {} per server. A crash before admission can lose these items. Delivery waits for durable admission.",
+				factoryTransferBufferItems);
+		}
 		maxThreads = Math.max(-1, ints(loaded.getProperty("maxThreads", defaults.getProperty("maxThreads")), -1));
 		maxChainedNeighborUpdates = ints(
 			loaded.getProperty("maxChainedNeighborUpdates", defaults.getProperty("maxChainedNeighborUpdates")),
@@ -100,11 +134,13 @@ public final class DimParallelConfig {
 		}
 
 		LOGGER.info(
-			"[dimparallel_factory] enabled={} maxThreads={} maxChainedNeighborUpdates={} maxLoadedFactories={}",
+			"[dimparallel_factory] enabled={} maxThreads={} maxChainedNeighborUpdates={} maxLoadedFactories={} independentFactoryTicks={} independentPlayerTicks={}",
 			enabled,
 			maxThreads,
 			maxChainedNeighborUpdates,
-			maxLoadedFactories
+			maxLoadedFactories,
+			independentFactoryTicks,
+			independentPlayerTicks
 		);
 	}
 

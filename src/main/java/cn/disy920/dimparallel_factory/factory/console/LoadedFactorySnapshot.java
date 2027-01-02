@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.console;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryTickMonitor;
@@ -43,7 +44,7 @@ public record LoadedFactorySnapshot(List<Entry> entries) implements CustomPacket
             if (owner.isEmpty()) {
                 continue;
             }
-            String name = FactoryDisplayName.playerName(server, owner.get()) + "的" + FactoryDisplayName.suffixOrDefault(factories.suffix(id));
+            String name = PublicFactory.ID.equals(id) ? PublicFactory.NAME : FactoryDisplayName.playerName(server, owner.get()) + "的" + FactoryDisplayName.suffixOrDefault(factories.suffix(id));
             double ms = FactoryTickMonitor.snapshot(level).map(sample -> sample.averageNanos() / 1_000_000d).orElse(-1d);
             entries.add(new Entry(id, name, ms, level.players().size()));
             if (id.equals(expanded) && NetworkRegistry.hasChannel(viewer.connection, FactoryChunkCount.TYPE.id())) {

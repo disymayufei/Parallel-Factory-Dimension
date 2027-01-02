@@ -24,9 +24,9 @@ public record FactoryGroupSnapshot(String dimension, String group, List<String> 
 
     static FactoryGroupSnapshot create(FactoryService service, String dimension, FactoryViewer manager, String name) {
         if (name.isEmpty()) {
-            return new FactoryGroupSnapshot(dimension, "", service.groups(dimension, manager.subject()).stream().sorted().toList(), Map.of(), List.of());
+            return new FactoryGroupSnapshot(dimension, "", service.groups(dimension, manager.manager(dimension)).stream().sorted().toList(), Map.of(), List.of());
         }
-        var group = service.groupView(dimension, manager.subject(), name);
+        var group = service.groupView(dimension, manager.manager(dimension), name);
         var players = manager.player().serverLevel().getServer().getPlayerList();
         var members = group.players().stream().map(id -> {
             var online = players.getPlayer(id);

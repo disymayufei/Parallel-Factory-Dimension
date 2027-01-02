@@ -87,7 +87,69 @@ class FactoryHeatTest {
     }
 
     @Test
-    void twoSevereTrialTicksRelock() {
-        reachFullTrial(); run(2,61,true); assertEquals(LOCKED,heat.stage());
+    void twoSevereTicksOnlyRestartTheUnlockTimer() {
+        reachFullTrial();
+        run(100,2,true);
+        run(2,61,true);
+        assertEquals(TEST_FULL,heat.stage());
+        run(100,2,true);
+        assertEquals(TEST_FULL,heat.stage());
+        run(1,2,true);
+        assertEquals(NORMAL,heat.stage());
+    }
+
+    @Test
+    void relockRequiresFiveContinuousSecondsStrictlyAbove60() {
+        reachFullTrial();
+        run(100,61,true);
+        run(1,60,true);
+        run(100,61,true);
+        assertEquals(TEST_FULL,heat.stage());
+        assertTrue(heat.description(now-50*MS).contains("4 / 5 秒"));
+        run(1,61.25,true);
+        assertEquals(LOCKED,heat.stage());
+        assertTrue(heat.lockDetail().contains("5.00 秒"));
+        assertTrue(heat.lockDetail().contains("61.25 ms"));
+    }
+
+    @Test
+    void interruptionBreaksOverloadStreak() {
+        reachFullTrial();
+        run(100,61,true);
+        run(120,0,false);
+        run(100,61,true);
+        assertEquals(TEST_FULL,heat.stage());
+    }
+
+    @Test
+    void reducedSpeedsUseElapsedTimeAndOnlyRecordSimulatedTicks() {
+        for (var target : new FactoryHeat.Stage[] {TEST_LOW, TEST_HALF}) {
+            var trial = new FactoryHeat(true);
+            trial.startTrial();
+            if (target == TEST_HALF) {
+                for (int i=0;i<20;i++) {
+                    trial.sample(i*200*MS, 2*MS);
+                }
+            }
+            assertEquals(target,trial.stage());
+            var readings = new FactoryTickSamples(200);
+            for (int i=0;i<=100;i++) {
+                assertEquals(target,trial.stage());
+                boolean allowed = i % target.divisor == 0;
+                long cost = allowed ? 61*MS : MS;
+                if (trial.stage().recordsCost(true, allowed)) {
+                    readings.record(cost);
+                }
+                if (allowed) {
+                    trial.sample((4000+i*50)*MS, cost);
+                }
+            }
+            assertEquals(LOCKED,trial.stage());
+            assertFalse(target.recordsCost(false,true));
+            assertFalse(LOCKED.recordsCost(true,false));
+            var stats = readings.snapshot().orElseThrow();
+            assertEquals(100/target.divisor+1,stats.count());
+            assertEquals(61*MS,stats.averageNanos());
+        }
     }
 }

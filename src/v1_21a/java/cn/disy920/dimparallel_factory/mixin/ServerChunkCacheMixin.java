@@ -12,6 +12,8 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import cn.disy920.dimparallel_factory.core.LoadedChunkAccess;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -66,6 +68,23 @@ public abstract class ServerChunkCacheMixin implements LoadedChunkAccess {
 	@Final
 	public ChunkMap chunkMap;
 
+	@Unique
+	private void dimparallel_factory$acquireWorld() {
+		if (this.getLevel() instanceof ServerLevel level) {
+			IndependentFactories.acquire(level);
+		}
+	}
+
+	@Inject(method = {"addRegionTicket", "removeRegionTicket", "updateChunkForced", "save", "close"}, at = @At("HEAD"))
+	private void dimparallel_factory$ticketOrStorageWrite(CallbackInfo ci) {
+		dimparallel_factory$acquireWorld();
+	}
+
+	@Inject(method = {"hasChunk", "getChunkFuture"}, at = @At("HEAD"))
+	private void dimparallel_factory$inspectChunk(CallbackInfoReturnable<?> ci) {
+		dimparallel_factory$acquireWorld();
+	}
+
 	@Inject(
 		method = "getChunk(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Lnet/minecraft/world/level/chunk/ChunkAccess;",
 		at = @At("HEAD"),
@@ -78,6 +97,7 @@ public abstract class ServerChunkCacheMixin implements LoadedChunkAccess {
 		final boolean create,
 		final CallbackInfoReturnable<ChunkAccess> cir
 	) {
+		dimparallel_factory$acquireWorld();
 		if (!DimensionTickCoordinator.isParallelThread() || !DimensionTickCoordinator.isEnabled()) {
 			return;
 		}
@@ -121,6 +141,7 @@ public abstract class ServerChunkCacheMixin implements LoadedChunkAccess {
 	private void dimparallel_factory$resolveChunkNowOnWorker(
 		final int x, final int z, final CallbackInfoReturnable<LevelChunk> cir
 	) {
+		dimparallel_factory$acquireWorld();
 		if (!DimensionTickCoordinator.isParallelThread() || !DimensionTickCoordinator.isEnabled()) {
 			return;
 		}

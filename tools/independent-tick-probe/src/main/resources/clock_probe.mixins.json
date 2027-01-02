@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "clock.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["IndependentMixin","SaveMixin","PollMixin","JournalMixin","DeviceMixin",
+    "ResidentPlayerMixin","ResidentPacketMixin","ResidentAcquisitionMixin","PhysicsLockMixin","PhysicsQueueMixin","PhysicsAccessMixin",
+    "PhysicsStaffAccessMixin","PhysicsPlayerLookupMixin","PhysicsShipLookupMixin","PhysicsReloadMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

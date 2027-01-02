@@ -120,6 +120,9 @@ public final class FactoryChunkPins {
             var stage=FactoryHeatControl.stage(level,service,id);
             String message="";
             try {
+                if (PublicFactory.ID.equals(id) && action == Action.ADD) {
+                    throw new IllegalArgumentException(PublicFactory.NO_FORCE);
+                }
                 if (action!=Action.READ) {
                     var changed=rectangle(cell,end);
                     var loader=FactoryRuntime.loader(server);
@@ -146,6 +149,7 @@ public final class FactoryChunkPins {
                         }
                         service.setPins(id,actor,changed,add,limit(stage));
                         if (level!=null) {
+                            cn.disy920.dimparallel_factory.core.IndependentFactories.acquire(level);
                             for (int target : changed) apply(level,target,add);
                         }
                     }

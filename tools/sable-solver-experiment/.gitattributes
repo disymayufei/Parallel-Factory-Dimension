@@ -1,0 +1,6 @@
+# Git must apply the patch to the LF work tree prepared from the upstream archive.
+*.patch text eol=lf
+*.java text eol=lf
+*.py text eol=lf
+Cargo.lock text eol=lf
+LICENSE-* text eol=crlf

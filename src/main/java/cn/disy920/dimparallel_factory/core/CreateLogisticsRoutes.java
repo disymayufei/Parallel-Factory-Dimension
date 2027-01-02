@@ -18,6 +18,7 @@ public final class CreateLogisticsRoutes<L> {
     private final Map<Object, Endpoint<L>> endpoints = new IdentityHashMap<>();
     private Map<L, Set<L>> remoteSources = Map.of();
     private Map<UUID, List<Object>> supplierLinks = Map.of();
+    private Map<UUID, Set<L>> supplierLevels = Map.of();
     private boolean changed;
 
     public synchronized void update(Object token, L level, @Nullable UUID network, boolean supplier) {
@@ -52,6 +53,7 @@ public final class CreateLogisticsRoutes<L> {
         endpoints.clear();
         remoteSources = Map.of();
         supplierLinks = Map.of();
+        supplierLevels = Map.of();
         changed = false;
     }
 
@@ -64,6 +66,12 @@ public final class CreateLogisticsRoutes<L> {
     public synchronized List<Object> suppliers(UUID network) {
         rebuildIfChanged();
         return supplierLinks.getOrDefault(network, List.of());
+    }
+
+    /** Never hold the route monitor while waiting for a level that may be publishing a new link. */
+    public synchronized Set<L> supplierLevels(UUID network) {
+        rebuildIfChanged();
+        return supplierLevels.getOrDefault(network, Set.of());
     }
 
     private void rebuildIfChanged() {
@@ -96,6 +104,8 @@ public final class CreateLogisticsRoutes<L> {
         remoteSources = Map.copyOf(result);
         links.replaceAll((network, tokens) -> List.copyOf(tokens));
         supplierLinks = Map.copyOf(links);
+        suppliers.replaceAll((network, levels) -> Set.copyOf(levels));
+        supplierLevels = Map.copyOf(suppliers);
         changed = false;
     }
 }

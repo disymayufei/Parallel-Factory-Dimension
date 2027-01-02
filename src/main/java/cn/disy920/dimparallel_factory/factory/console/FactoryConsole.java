@@ -63,7 +63,7 @@ public final class FactoryConsole {
         var heat = new HashMap<String,FactoryHeatSnapshot.Entry>();
         for (String id : service.dimensions().stream().sorted().toList()) {
             UUID owner = service.ownerOf(id).orElseThrow();
-            boolean manage = service.canManage(id,subject), travel = mayTravel(service,id,subject,creativeGearBypass);
+            boolean manage = service.canManage(id,view.manager(id)), travel = mayTravel(service,id,subject,creativeGearBypass);
             if (mode == ConsoleSnapshot.Mode.PICK ? !travel : !travel && !manage) {
                 continue;
             }
@@ -85,7 +85,7 @@ public final class FactoryConsole {
         int pages = 0;
         if (mode == ConsoleSnapshot.Mode.PLAYERS) {
             var own = token.isEmpty() ? service.ownedBy(subject).orElse("") : token;
-            if (!own.isEmpty() && !service.ownerOf(own).filter(subject::equals).isPresent()) {
+            if (!own.isEmpty() && !service.ownerOf(own).filter(view.manager(own)::equals).isPresent()) {
                 throw new SecurityException("请选择自己的工厂");
             }
             var known = FactoryPlayerSearch.knownNames(server);
@@ -164,7 +164,7 @@ public final class FactoryConsole {
                     message = "维度名称已保存";
                 }
                 case GRANT, REVOKE -> {
-                    if (!service.ownerOf(id).filter(subject::equals).isPresent()) {
+                    if (!service.ownerOf(id).filter(view.manager(id)::equals).isPresent()) {
                         throw new SecurityException("只有工厂主可以设置管理员");
                     }
                     UUID target = UUID.fromString(value);
@@ -172,10 +172,10 @@ public final class FactoryConsole {
                         throw new IllegalArgumentException("工厂主已经拥有管理权限");
                     }
                     // 公共权限和个人权限界面共用这条注册表授权记录。
-                    service.setPermission(id,subject,target,"admin",req.action() == ConsoleRequest.Action.GRANT);
+                    service.setPermission(id,view.manager(id),target,"admin",req.action() == ConsoleRequest.Action.GRANT);
                     message = "已保存管理员设置";
                 }
-                case HEAT_TRIAL -> { FactoryHeatControl.trial(server, subject, id); message="已开始低速试运行"; }
+                case HEAT_TRIAL -> { FactoryHeatControl.trial(server, view.manager(id), id); message="已开始低速试运行"; }
                 case UNLOAD -> {
                     var key = ResourceKey.create(Registries.DIMENSION,ResourceLocation.parse(id));
                     if (view.delegated() == null) {

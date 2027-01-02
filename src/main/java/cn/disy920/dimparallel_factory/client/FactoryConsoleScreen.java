@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.client;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.DimParallelMod;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkPins;
 import cn.disy920.dimparallel_factory.factory.FactoryRegistry;
@@ -212,6 +213,11 @@ public final class FactoryConsoleScreen extends Screen {
 
     private @Nullable Row row(String id) { return data.rows().stream().filter(r -> r.id().equals(id)).findFirst().orElse(null); }
 
+    private boolean canAppoint(Row row) {
+        return mine(row) || (PublicFactory.ID.equals(row.id()) && subject == null && row.manage()
+            && minecraft.player != null && minecraft.player.hasPermissions(2));
+    }
+
     private boolean mine(Row r) { return r.owner().equals(subjectId()); }
 
     private static String load(Row r) {
@@ -274,7 +280,7 @@ public final class FactoryConsoleScreen extends Screen {
                     add.active = count < max;
                 }
                 choice("设置管理员",()->{
-                    var own = data.rows().stream().filter(this::mine).toList();
+                    var own = data.rows().stream().filter(this::canAppoint).toList();
                     if (own.size() > 1) {
                         go(Page.ADMIN_FACTORY);
                     } else { managerFactory = ""; selectPlayer(Page.ADMINS); }
@@ -283,7 +289,7 @@ public final class FactoryConsoleScreen extends Screen {
                 boolean hasPins = net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(minecraft.getConnection(), FactoryChunkPins.Request.TYPE.id());
                 if (hasPins || net.neoforged.neoforge.network.registration.NetworkRegistry.hasChannel(minecraft.getConnection(), FactoryVeinMap.Request.TYPE.id())) {
                     choice(hasPins ? "区块规划" : "矿脉规划", () -> {
-                        var available = data.rows().stream().filter(Row::manage).toList();
+                        var available = data.rows().stream().filter(r -> r.manage() && !PublicFactory.ID.equals(r.id())).toList();
                         if (available.size() == 1) {
                             openVeins(available.getFirst());
                         } else {
@@ -299,7 +305,7 @@ public final class FactoryConsoleScreen extends Screen {
                 textLine(page==Page.PICK ? "选择本次传送地" : page==Page.NAMES ? "选择要命名的工厂" : "选择权限管理对象");
                 int count=0;
                 for (var r:data.rows()) {
-                    if (page==Page.PICK ? !r.travel() : !r.manage()) {
+                    if ((page == Page.NAMES && PublicFactory.ID.equals(r.id())) || (page==Page.PICK ? !r.travel() : !r.manage())) {
                         continue;
                     }
                     count++;
@@ -319,13 +325,13 @@ public final class FactoryConsoleScreen extends Screen {
             case EDIT_NAME -> rename();
             case VEIN_FACTORY -> {
                 textLine("选择要规划区块的工厂");
-                for (var r : data.rows()) if (r.manage()) {
+                for (var r : data.rows()) if (r.manage() && !PublicFactory.ID.equals(r.id())) {
                     choice(r.label(), () -> openVeins(r));
                 }
             }
             case ADMIN_FACTORY -> {
                 textLine("选择要设置管理员的工厂");
-                for (var r : data.rows()) if (mine(r)) {
+                for (var r : data.rows()) if (canAppoint(r)) {
                     choice(r.label(), () -> {
                         managerFactory = r.id();
                         selectPlayer(Page.ADMINS);
@@ -404,7 +410,7 @@ public final class FactoryConsoleScreen extends Screen {
 
     private void invitationForm(ConsoleSnapshot.Person target) {
         textLine("邀请 " + target.name() + " 加入工厂");
-        var eligible = data.rows().stream().filter(r -> r.manage() && !r.owner().equals(target.id())).toList();
+        var eligible = data.rows().stream().filter(r -> r.manage() && !PublicFactory.ID.equals(r.id()) && !r.owner().equals(target.id())).toList();
         inviteDimensions.removeIf(id -> eligible.stream().noneMatch(row -> row.id().equals(id)));
         for (var r : eligible) {
             choice((inviteDimensions.contains(r.id()) ? "[✓] " : "[ ] ") + r.label(), () -> {
@@ -429,7 +435,7 @@ public final class FactoryConsoleScreen extends Screen {
     private void overview() {
         UUID owner=null;
         for (var r:data.rows()) {
-            if (!r.owner().equals(owner)) {owner=r.owner();textLine(mine(r) && subject==null?"我拥有的工厂":r.ownerName()+"的工厂");}
+            if (!r.owner().equals(owner)) {owner=r.owner();textLine(PublicFactory.ID.equals(r.id()) ? PublicFactory.NAME : mine(r) && subject==null?"我拥有的工厂":r.ownerName()+"的工厂");}
             boolean active=r.id().equals(expanded);
             var status=heat.get(r.id());
             String load=status!=null ? status.stage().label : active ? "" : "负载："+load(r);
@@ -457,12 +463,19 @@ public final class FactoryConsoleScreen extends Screen {
         int imageHeight = previewHeight - 4;
         int imageWidth = imageHeight * 480 / 290;
         int labelX = left + imageWidth + 8;
+        boolean analyze = r.manage() && FactoryLoadScreen.supported();
+        int labelWidth = Math.max(8,right-labelX-(analyze ? 72 : 4));
+        var analysis = analyze ? button(right-66,top,64,"负载分析",
+            () -> minecraft.setScreen(new FactoryLoadScreen(this,r.id(),r.name(),delegated()))) : null;
+        if (analysis != null) {
+            analysis.active = r.loaded() && !r.closing();
+        }
         line(previewHeight,true,(g,y)->{
             g.fill(left,y,right,y+previewHeight-2,delegated()?0xff48364e:0xff243d34);
             g.blit(FactoryMetrics.WORKSHOP,left+4,y+1,imageWidth,imageHeight,0,0,480,290,480,290);
-            g.drawString(font,font.plainSubstrByWidth(r.name(),Math.max(8,right-labelX-4)),labelX,y+previewHeight/2-11,GOLD);
-            g.drawString(font,"256 × 256 · "+(r.closing()?"卸载中":r.loaded()?"已加载":"未加载"),labelX,y+previewHeight/2+2,0xffd3d8c9);
-        });
+            g.drawString(font,font.plainSubstrByWidth(r.name(),labelWidth),labelX,y+previewHeight/2-11,GOLD);
+            g.drawString(font,font.plainSubstrByWidth("256 × 256 · "+(r.closing()?"卸载中":r.loaded()?"已加载":"未加载"),labelWidth),labelX,y+previewHeight/2+2,0xffd3d8c9);
+        }, analysis == null ? new AbstractWidget[0] : new AbstractWidget[]{analysis});
         line(18,true,(g,y)->FactoryMetrics.reading(g,font,left,right,y,"forced",Component.translatable("gui.dimparallel_factory.creative.chunks",r.forced())));
         line(18,true,(g,y)->FactoryMetrics.reading(g,font,left,right,y,"duration",Component.literal(load(r)+(r.loaded()&&r.ms()>=0?" ms/tick":""))));
         line(13,true,(g,y)->FactoryMetrics.pressure(g,font,left,right,y,r.ms()));
@@ -541,7 +554,6 @@ public final class FactoryConsoleScreen extends Screen {
         String viewer=headerName();
         g.drawString(font,viewer,right-3-font.width(viewer),12,delegated()?FactoryAdminStyle.TEXT:INK,false);
         // Screen.render 在绘制控件前会绘制原版模糊背景。此处通过 renderBackground 提供自己的背景。
-        super.render(g,mx,my,partial);
         int y=top-scroll;
         double factor=fraction();
         for (var l:lines) {
@@ -553,6 +565,7 @@ public final class FactoryConsoleScreen extends Screen {
             }
             y+=h;
         }
+        super.render(g,mx,my,partial);
         String hint=feedback.isEmpty() && maxScroll>0?"滚轮浏览":feedback;
         g.drawString(font,font.plainSubstrByWidth(hint,right-left-60),left,height-19,0xffeee4c9);
         if (maxScroll>0) {

@@ -1,0 +1,8 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="GPL-3.0-only"
+[[mods]]
+modId="clock_probe"
+version="1"
+[[mixins]]
+config="clock_probe.mixins.json"

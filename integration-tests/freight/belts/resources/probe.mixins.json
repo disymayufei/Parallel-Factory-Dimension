@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "package": "probe.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "BeltProbe",
+    "TerminalProbe",
+    "FunnelProbe",
+    "LevelProbe",
+    "JournalProbe"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

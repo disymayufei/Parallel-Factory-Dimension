@@ -10,6 +10,10 @@ import java.util.UUID;
 abstract class JournalCut {
     @Inject(method="write",at=@At("RETURN"))
     private void persisted(UUID id,String kind,CompoundTag tag,CallbackInfo ci) {
+        if (kind.equals("order")) { probe.QueueRecoveryProbe.record(tag); }
+        if (kind.equals("order") && "checkpoint".equals(tag.getString("state"))) {
+            probe.FxntGaugeProbe.witnesses.addAndGet(tag.getCompound("contents").getList("witnesses", 10).size());
+        }
         if(kind.equals("order")) { probe.Pause.at(tag.getString("state")); }
     }
     @Inject(method="write",at=@At("HEAD"))
@@ -25,6 +29,16 @@ abstract class GaugeOverlap {
     private static void evaluate(com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBehaviour panel,
             Runnable requests, CallbackInfo ci) throws InterruptedException {
         probe.GaugeIsolationProbe.evaluate(panel);
+    }
+}
+
+@Mixin(value=com.simibubi.create.content.logistics.factoryBoard.FactoryPanelBehaviour.class, remap=false)
+abstract class GaugeEffect {
+    @Inject(method="sendEffect",at=@At("HEAD"))
+    private void effect(com.simibubi.create.content.logistics.factoryBoard.FactoryPanelPosition source, boolean success, CallbackInfo ci) {
+        if (success && System.getProperty("probe.mode", "").startsWith("fxnt-")) {
+            probe.FxntGaugeProbe.effects.incrementAndGet();
+        }
     }
 }
 @Mixin(targets="com.simibubi.create.content.logistics.packager.PackagerBlockEntity",remap=false)
@@ -46,7 +60,16 @@ abstract class PackingCut {
     @Inject(method="attemptToSend",at=@At(value="INVOKE",target="Lnet/neoforged/neoforge/items/IItemHandler;extractItem(IIZ)Lnet/minecraft/world/item/ItemStack;",ordinal=1,shift=At.Shift.AFTER))
     private void extracted(CallbackInfo ci) { probe.Pause.at("extracted"); }
     @Inject(method="attemptToSend",at=@At("RETURN"))
-    private void boxed(CallbackInfo ci) { probe.Pause.at("boxed"); }
+    private void boxed(CallbackInfo ci) {
+        if ("fxnt-detach".equals(System.getProperty("probe.mode"))
+                && "disposable".equals(System.getProperty("probe.local")) && java.nio.file.Files.isRegularFile(java.nio.file.Path.of(".tick-test-only"))) {
+            var p = (com.simibubi.create.content.logistics.packager.PackagerBlockEntity)(Object)this;
+            if (!p.heldBox.isEmpty() && p.getBlockPos().equals(new net.minecraft.core.BlockPos(-12, 65, 9))) {
+                p.getLevel().removeBlock(p.getBlockPos().below(), false);
+            }
+        }
+        probe.Pause.at("boxed");
+    }
 }
 
 @org.spongepowered.asm.mixin.Pseudo
@@ -105,12 +128,14 @@ abstract class SlowFlush {
         int tick = level.getServer().getTickCount();
         if (tick == probe$lastSaveTick) { throw new AssertionError("saved two order chunks in one server tick"); }
         probe$lastSaveTick = tick;
+        probe.FxntGaugeProbe.saves.incrementAndGet();
     }
     @Inject(method="includeOtherDirtyChunks",at=@At("HEAD"))
     private void fallback(net.minecraft.server.level.ServerLevel level, CallbackInfo ci) { probe.OrderProbe.fallbackSeen=true; }
     @Redirect(method="advance",at=@At(value="INVOKE",target="Lnet/minecraft/server/level/ServerChunkCache;getChunkNow(II)Lnet/minecraft/world/level/chunk/LevelChunk;",ordinal=1))
     private net.minecraft.world.level.chunk.LevelChunk unloadDuringScan(net.minecraft.server.level.ServerChunkCache cache, int x, int z) {
-        if (System.getProperty("probe.mode", "").contains("drawer-unload") && (x != 0 || z != 0)) {
+        String mode = System.getProperty("probe.mode", "");
+        if (mode.contains("drawer-unload") && (mode.startsWith("fxnt-") ? x == -16 && z == -15 : x != 0 || z != 0)) {
             System.out.println("ICE_UNRELATED_CHUNK_UNAVAILABLE " + x + "," + z);
             return null;
         }
@@ -118,6 +143,8 @@ abstract class SlowFlush {
     }
     @Redirect(method="advance",at=@At(value="INVOKE",target="Lnet/minecraft/world/level/chunk/storage/IOWorker;synchronize(Z)Ljava/util/concurrent/CompletableFuture;"))
     private java.util.concurrent.CompletableFuture<Void> slow(net.minecraft.world.level.chunk.storage.IOWorker worker, boolean sync) {
+        if (!sync) { throw new AssertionError("lost checkpoint durability"); }
+        probe.FxntGaugeProbe.flushes.incrementAndGet();
         return probe.OrderProbe.slowFlush(worker.synchronize(sync));
     }
 }

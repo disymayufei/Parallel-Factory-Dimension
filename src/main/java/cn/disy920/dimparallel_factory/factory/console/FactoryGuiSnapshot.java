@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.console;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryService;
 import cn.disy920.dimparallel_factory.factory.permission.FactoryPermissions;
 
@@ -29,7 +30,10 @@ public record FactoryGuiSnapshot(@NotNull String dimension, @Nullable UUID targe
             throw new SecurityException("没有管理该工厂的权限");
         }
         var permissions = new java.util.TreeSet<>(target == null ? FactoryPermissions.environmentPermissions() : FactoryPermissions.individualPlayerPermissions());
-        if (target != null) {
+        if (PublicFactory.ID.equals(dimension)) {
+            permissions.removeIf(PublicFactory::fixed);
+        }
+        if (target != null && (!PublicFactory.ID.equals(dimension) || PublicFactory.OWNER.equals(actor))) {
             permissions.add("admin");
         }
         List<Entry> rows = new ArrayList<>();

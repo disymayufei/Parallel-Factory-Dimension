@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.client;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.console.FactoryGroupSnapshot;
 import cn.disy920.dimparallel_factory.factory.permission.FactoryPermissions;
 
@@ -104,7 +105,9 @@ public final class FactoryGroupScreen extends Screen {
                 top = 87;
             }
         }
-        rules = index || members ? List.of() : FactoryPermissions.individualPlayerPermissions().stream().sorted().toList();
+        rules = index || members ? List.of() : FactoryPermissions.individualPlayerPermissions().stream()
+            .filter(rule -> !PublicFactory.ID.equals(data.dimension()) || !PublicFactory.fixed(rule))
+            .sorted().toList();
         int size = index ? data.names().size() : members ? data.members().size() : rules.size();
         int rows = Math.max(1, (height - top - 31) / 23);
         pages = Math.max(1, (size + rows - 1) / rows);

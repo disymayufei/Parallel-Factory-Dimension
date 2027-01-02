@@ -1,0 +1,24 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.141'
+}
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+def dir = file(providers.gradleProperty("probeDir").getOrElse("run"))
+repositories { maven { url = 'https://maven.createmod.net' } }
+dependencies {
+    compileOnly fileTree(new File(dir, 'mods'))
+    compileOnly 'net.createmod.ponder:Ponder-Common-1.21.1:1.0.69@jar'
+}
+neoForge {
+    version = '21.1.234'
+    runs {
+        server {
+            server()
+            programArgument '--nogui'
+            gameDirectory = dir
+            systemProperty 'tunnel.offsetFirstBatch', providers.gradleProperty('offsetFirstBatch').getOrElse('false')
+            systemProperty 'tunnel.inFlight', providers.gradleProperty('inFlight').getOrElse('false')
+        }
+    }
+    mods { tunnel_probe { sourceSet sourceSets.main } }
+}

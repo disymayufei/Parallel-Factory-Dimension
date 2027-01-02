@@ -1,0 +1,260 @@
+[
+  {
+    "category": "显示与输入",
+    "reason": "主要命中渲染、HUD、按键、界面或回放路径。未据此推断服务端维度线程会同时写入。",
+    "sha256": [
+      "655b4a25d3d1ccc0f53d0589c676f0a86e46843ae537749048b4b0edc33a0f6f",
+      "d71acbffafd3d177add7624710114d8570cdd70d5553a2b5c8ab371852c59ce3",
+      "aafc868f1e3eefa74b266676a21230ed997ff51d63a143e53d5905aa210872f3",
+      "77b2835d026c0c9f0289122e5dc7e3f8efec59e4145e53465bfc0e24129ff11a",
+      "60b548bef04a2f0e1da686ee9035c2e3d4ed0459a17d7a4836fc26af6de6b60e",
+      "6d8268d82cc6e38dd13f5247b28f37b7a35d66cb476c6e0632f4e9ba5570f5d8",
+      "6f881290ff7f71e36bba189d87c31fb104c668f01aac19ac0d003fac3cc1cd5f",
+      "8480e2a62eaa625f75776831c1d8a9ef3d77d2d816fa2e67566c6ec25ba745d1",
+      "31dda15c205eb596d3b3449ef03f6af7363a6cd35b3da4bfe916b304f9e5337e",
+      "0cf4611ad853042b689ac386184c5bbe02950efcffddb49e5f604e82baddb0dc",
+      "a7e90ad4810774a9e9378276d2a3f7476678e9b0885fe3713e0d39ce7843a034",
+      "92f74ef89381ea1f74e1145feab6db4ce4638804b1fb43622302d0a647fc0a66",
+      "98b00c73cd349a1143e106cd8bd1706f1b01dc579669e8c82ab5ec01f1b258e0",
+      "7ddd91917db166e3230e429cdb4c794c134c999f32348561f0aaf1dea76f0f54",
+      "0725f740062c2cdb49f5af9f2e6a01ffcd74da766021bf16dda233af8dba205e",
+      "9fbb8dce1bb72feacdc3b75c6fcbf689865ad3793a19649443d76be20993ddd0",
+      "60d5f8bf52f25e9986440f4a4270a6bd986d9cff994510e1108ac1547063b314",
+      "067bb4b007e1d6f6b79f0afe99c91252aa825472b99a76d33a60d24442f9e92d",
+      "f7f2b4d9ec81bad95beca92c56444f87aa4a993da80ab8da184670ba7f879e83",
+      "b34d6bb434d507874a6ebe49d40169c26f7cad8f51c9ffea615eedb153746696",
+      "791c5538751dd3015ef3a2ce92d98719e1a28a48ebbd817b78506771256654cd",
+      "e7853f90813605e7b6344223d7ad051387dfe6d630cfd47396d142ee25048647",
+      "59c0a5636fd44969e733f924be3733247d2eaa6f2157069b9c5135a21d70da16",
+      "d40789ad40e5643ae232a07b4535135fe56585c12538bc30158076f956aab081",
+      "252db0d3ccfc99e9dc2c4d26078f1e3c1437117e5601a8b54f6881bd480e4771",
+      "4bbcfec285adbbffb4ab2674c3e4b4f915db17f18b14e7033590ee5abf3c73ce",
+      "68e6f4201c5de97b77929a7215c9552495696ca6a3bf3ae4eacc34e135f6cc8b",
+      "9911906ae0d883a617ce950ff4f1833bd9e379c5b221df18a2b3e09556f84b2a",
+      "608481672d6afbd0926427e58dcbfb1c66421d9364aa00e67696bcdc9c5f5cc0",
+      "e3c985587453bf7dce64a8f637233d9ebfc8203503aa771e56fc042087c8eb4f",
+      "774b83887d882dc47cd4d29d140cef0c8677747a6fe7799649f490926a4e0265",
+      "4b517f062b008fc600881be7bcaac3da03c13ee6e46b02b8e5670f7c7881857b",
+      "e372d963f6b9162b68a5e4caeabde7e7ffbdf9ddaf03ebdf7ec47997e9718d66",
+      "6bd6cbab01ff57b9ba2fbfee18f9605593101f15d80e8d19dc59c385d2535ccc",
+      "b3e377b11d277cfbc0ccdd91a6fb6bc1ff4e93b354eb9c0277e1e4446c316ccb"
+    ]
+  },
+  {
+    "category": "加载与注册",
+    "reason": "线索集中在配置、注册、启动或重载。未找到需要在维度 tick 中同步的同一写点。热重载需另测。",
+    "sha256": [
+      "5ec578f814e8cca87aeffa6e424032e78d9ea5ea6b603dd834c2dc13c31141ee",
+      "b2b20f3d44e824071284c14de3f4d3323d420e1c450040b339a5c37d2c382ad4",
+      "510f4041c41739f1d8ea8850ab8364d3e3a5fada8529beed5d9f479e2523db52",
+      "19e88d40da2b6a114c2b808f7fb469d96e66a5379df0a8a43fcb7834498b3e76",
+      "2164f5c859b928d689f6cef566081f0db5b3339d401ef84eee84b2c28ffa8105",
+      "0703de48d65716217c05fc72004d9dd176dee237b53fb55a784ed069c2d33486",
+      "b18c734fb574c05c78dd33c4cd4c152e55efc8aecc0b6de876cc21be3c147f7f",
+      "9fd7920a4cced00443c107c1ac05002b35543734c76e05ef1d1ebf5f17ce99c8",
+      "d72f235cf1f56f2c374f52c00bdda5034524b28142305a84cfc123a3f92ad274",
+      "ac8ebf04de22457c2b481a4c1fb369d0ee666d1443f3bc34002a22a08801221d",
+      "45664deef6a8403bc89acd91f8999d3cea4a69c95eb97ef872716ef96711a1f6",
+      "8141fa56c82b937097752f49424f05fabe6c559c76132af3440c45379c08c199",
+      "8151aeb76911b0bfc393545b3d69aca2725d036d20b729c333404cbadbe00afe",
+      "5dbc33a64c01e8fef09585fae9d09c9ae04b800e3c4315ace85901a68eb5fae3",
+      "d3a2e1a6e65de7e50ae9e279de399b6535da407abc8e6b4688a56f2e461aab99",
+      "fb526fc8ad7feb0f5980a2f964d27a3723183eed6805be1c0831545fab8c39b6",
+      "4a77575139aa2fd1e1887243461e4f5cf1a532ac0a3a4d3a80c469d07a6df55c",
+      "74d546ecb147da7e2cb53fe3115f6e062094329dcf15639b3da694cc00d3f843",
+      "1e6f4779151f61acab24588f106c9d3f44efed99dbe9c19ddccc4f454472b32a",
+      "d04d05953cb2bb6c43df8be41e661b11372841eb0596600b68f1d1cffdaecb6c",
+      "e2934dbef76cd40739a99c31b21d8772f7a2afb8bb5c8791948ad46924576a2e",
+      "eacdf6267a51eba8a7808ef452dbaf9f5d61bdc08ac126d4e7d9ffb860a3306c",
+      "86015f00673051c0ef02320f7f221e146129d78e0e30b58c4ff3cab3352d2506",
+      "5e2c133c4bbe77b650a9707540f31c0966330e92a00d5d1b2bd9d7b090bef9cf",
+      "429ea90a162d7c25c1463ee60979e4d7b1ddb525d9384a3a2a2f45d70bda03f5",
+      "7e04b6d10e8eb6bac55f023d3d88ac3e8e146e57c3bb912462155ad1e49b3ca1",
+      "4e5cc1438087b0bc0276969e88b9ad0bdf2bcc60d6caf5fe79e18947d7a29050",
+      "6ead0d129ee4a40acec31d569572ec18db3f08a15ce73df66ce7694e2b251266",
+      "bd9b611b8a6cfad88c8a3356014f46ab8f94c2410cb419f336235c7fc9e36cc7",
+      "932765aae037197e8acfe7a90d9e473b143e3e785655c24c02b30c7013cd4458",
+      "311718144f170cc359f7d8b07fae67813eecd24c2fd1253621e10261bcbd672c",
+      "762f7ecc02070781119ba50d82c79a5d8c512bb8c78f6dfae0bcc667f7430105",
+      "11c3ebf8af206fd4ee2b6acabde68d9876ea6dea23fb6885191b305241f2aff9",
+      "866ac9a47afcd829bdb03890b5d8f80bb4c6f47332c64717b6e909bee51337b6",
+      "0b1379cbef442c6c21e2ab7a5da5d29e9959fe62fd83aef3e8a77b039cdf6b4d",
+      "2979a8a3f44e5d5df4f9f6315d18c220f3debf736bb8a2c2740acdfb13bd820f",
+      "384d87e7dfb6c36c73ec264f7c0d20758d45ab9eb1eee00ecaa3bc06b2340e63",
+      "19a3f7a21779b29b2ce0870cc2e11b0decdcc13987d2392e5cafa582ad69f556",
+      "4b44199db0a965d6cdb420025544e18d35d81fa70ee75f564f3b705ff550cf98",
+      "f0aacddb1f8f191f13b79c603e52bd49a6d1cb918078d8a3bdcb2621c88b8d40",
+      "5e7752c97876d87411e3760bcc573cc431f43c453722e6959fa7fe54db1b01ca",
+      "ed41e433a9b099f6e92309ea5395ee264d3c888addad03c1f42c82641f2ac103",
+      "a6548862bd13ff8eea6747cf61df50c8374a16a22d067614e414ed600eee6d83"
+    ]
+  },
+  {
+    "category": "注入工具",
+    "reason": "命中内嵌 MixinExtras 的 LocalRefClassGenerator 或 ClassGenUtils，主要出现在类生成阶段。",
+    "sha256": [
+      "9c617719248f8b89847348fc7ea5e705739c147ae5e172551264d225bc9f2507",
+      "9f9b6b2b1a2f376a1d62489fc8d928338d5798d69d329d2b3af7f84e420e90e9",
+      "85daddfe8b75b245c28258c32623fa4e4e6a1db59cfb6e078e55e9e979efa935",
+      "ca67164e998ddc7645671f8ec8e9179b75f9c7622c29916381c5ec0a95229426",
+      "722aad677497e2efc7a607173dbce6fa8ad9ced708eaa2970ff84a0ac51c293c",
+      "e79b5f18650a08863f4da038d2a7a7d34b81951198a3fa855b4b20e1e235aca5"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "此处使用 java.util.Random 的普通随机抽取。未把单次 next 调用判为共享 LegacyRandomSource 异常。",
+    "sha256": [
+      "8ff438d62e1fce61542945faae45975d823e04bd6e73a07a121ea05ce2f03de7",
+      "0b90f259caef64c3aa09d05427859990a51adec072540a9c598370b86c966a98",
+      "947d4703dc11dcf35f85ad18e3c1316c9f7d79a39f616b35af3b7f19a2aad909",
+      "e492f89c632b423c60f2a6f91386133f3a31e6e02ea9970f9ef30ece5fce41d4",
+      "002678f15ae0e61805d3bbd0bc8c7d7f683d63e6ab479ff8fb2518514134c4c2"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "FAKE_PLAYER_MAP 由 MapMaker.makeMap 创建并发映射。未检查假玩家对象内部所有可变字段。",
+    "sha256": [
+      "88ecb37483347e43bf9f82b1b37f13385b048a8f034b630d2e4ec80de9dec213"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "FINALIZE_PROCESSING_PROCESSORS 初始化时调用 Object2BooleanMaps.synchronize。",
+    "sha256": [
+      "ef8eb29c5c4f111c74a49d379843e4c2f51d11b28c8116a49be13636c83f4385"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "WorldRandomHolder 的写入使用写锁。音频系统与服务端维度调度分开分析。",
+    "sha256": [
+      "e10cc6da3684fcc67faf22b9e0057bb8ef52aaadbbe29389fa7c61e5bcd51052"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "检查的区块快照、通道准入和方块更新发送类存在监视器或并发容器。网络异步回调与完整锁顺序尚未验证。",
+    "sha256": [
+      "3594fc146abc4f273d72349b6c678d6d23901993457056775efafde96755bdf9"
+    ]
+  },
+  {
+    "category": "已有并发措施",
+    "reason": "Sable 物理容器的 tick 和 Rapier 原生入口已有串行保护。其他独立调用、原生内部并行与长耗时仍需运行数据。",
+    "sha256": [
+      "2f00c9dc52ffb801344974c9a781459663b624162c68d5a8d3de640cccd0e6d8",
+      "357eb68ebe5e7a8c0f890b813863d91a35296228069b04e9d023daec0ca37284"
+    ]
+  },
+  {
+    "category": "本模组旧版",
+    "reason": "此处是安装目录旧版或本地对照。重点检查物流订单、性能采样和维度收尾。新构建结果单独记录。",
+    "sha256": [
+      "1dd39f4ffddcdbc5f9baef5478cdb0e8ebd417fc6b277cef7ae53c00e57a4636",
+      "8635760cef93bbd1c926a280c5fb1b5ddc818a1af6190abdb1919619c7c42429"
+    ]
+  },
+  {
+    "category": "脚本需另测",
+    "reason": "字节码涉及全局注册、脚本或配方重载。实际脚本可执行任意回调，单凭 JAR 无法确定它访问的维度和数据。",
+    "sha256": [
+      "2351c858ccaf4eea1f4125a55cd9583a729dee65cfd04c5fbaa702a2ac2fb084",
+      "2a444fb6e0931f30acc4d5880b164cc7bc8fe24801973a75bde384996c827e8f",
+      "d168fd80f45e5f23dced8a54fdee87347a4c7fc6ccd9c76d30ae4d067ba9c60a"
+    ]
+  },
+  {
+    "category": "需运行证据",
+    "reason": "客户端图集、世界根目录与资源初始化均有静态状态。未复现多维度并写。",
+    "sha256": [
+      "2374676cd260713b75ebd35bb4c4ab9925d21671401b602244e0e598842d2f17"
+    ]
+  },
+  {
+    "category": "显示与输入",
+    "reason": "MiniHUD 的史莱姆区块预览共用随机数，结构识别存在惰性映射。调用点属于客户端地图与显示逻辑，未证实服务端维度并写。",
+    "sha256": [
+      "d1ebb811309048e0d92b9de5b3c0a12b172918a7d9f576eb2ecb548c18bb148c"
+    ]
+  },
+  {
+    "category": "显示与输入",
+    "reason": "Simple Weather 在世界载入时记录系统日期和愚人节标志，供客户端天气显示使用。烘焙坊发酵箱独立记录于补丁栏。",
+    "sha256": [
+      "95fcf6d5b6c539b8b655af9405a42c56846eee1b3c687d09b17fd805e73bfb77",
+      "bb8f5a73ad7e32d82149a1ba7bd1cb494cdfabe346fe196f1a2c30eae4216325"
+    ]
+  },
+  {
+    "category": "初始化与计数",
+    "reason": "区块编解码器替换注入 <clinit>。SurfaceScalarMetrics 通过 volatile 字段发布并使用 LongAdder 计数。未发现该替换发生于并行区块读取期间。",
+    "sha256": [
+      "9ed6ff94f89de41fb5e76de5566208120ebd3781c3ec409b5391a1b3cdfa7300"
+    ]
+  },
+  {
+    "category": "按世界保存",
+    "reason": "手柄接收表由 WorldAttached 按 LevelAccessor 分配，外层复用 Create 兼容保护。同一世界多个输入包与断连顺序未实机覆盖。",
+    "sha256": [
+      "eda56263fabfcf4064dbaa8950a7f469775d4457dc807ee84ba29169690fda34"
+    ]
+  },
+  {
+    "category": "参数误判",
+    "reason": "JeiFilterCarry.prepare 将 ItemStack.EMPTY 作为静态方法参数传入 FilterDispatch，后者写入线程局部状态，未见对 EMPTY 实例的这次修改。",
+    "sha256": [
+      "674fe37eedbf8abeb72d7b47dc51b31c9fe938d1ead3957b349e4861d47879bb"
+    ]
+  },
+  {
+    "category": "需运行证据",
+    "reason": "涉及 Sable 座椅的反射句柄、渲染桥接的惰性初始化。还需带对应家具的客户端联测。",
+    "sha256": [
+      "cae0cbda3d5e190fab5b06136e2b59620757d2c0d670aa091873ad203fe54524"
+    ]
+  },
+  {
+    "category": "保存路径",
+    "reason": "SNBT 键排序开关由任务及翻译文件保存路径切换，未确认多个维度工作线程同时保存。异步扩展导出仍需留意格式竞争。",
+    "sha256": [
+      "5122579e4d55d77057e98a1403b6006dde95d397976fc3c2ee7dd066747c696f"
+    ]
+  },
+  {
+    "category": "不可变快照",
+    "reason": "村民需求表构造 ImmutableSet 后才发布，未发现发布后修改。惰性初始化可能有重复计算。",
+    "sha256": [
+      "04dd114f975df57fb8bb3f09e8c96d6de18587838ab5a019271b51a2aec24f74"
+    ]
+  },
+  {
+    "category": "需运行证据",
+    "reason": "日期缓存、标签去重、重载和客户端事件均有命中。需结合 ModernFix 开关检查实际应用的 Mixin。",
+    "sha256": [
+      "efc89cb7d22b932ecad19777373688035a1c444443abe8e56d236c44b59c0301"
+    ]
+  },
+  {
+    "category": "需运行证据",
+    "reason": "歌曲列表来自音乐管理器，需区分资源加载与客户端播放。",
+    "sha256": [
+      "54d5bd0a82af2d4e2b1cbe03d45fb2962d242ec6deca0e5b016d3092ce74dcdb"
+    ]
+  },
+  {
+    "category": "已有局部保护",
+    "reason": "策略读取使用 volatile 快照，更新涉及 ReentrantLock。封包来源和蛋糕几何缓存另有同步，BenchWorkshop 命中客户端。未覆盖外部脚本回调。",
+    "sha256": [
+      "495d1417bd6bc681149d1b1f94ac525b12fa84310fa6b98cd52f05a7dfd2d0d2"
+    ]
+  },
+  {
+    "category": "候选版本",
+    "reason": "本地候选 SableLagFix 的最近保存时长为 volatile，统计计数使用原子类。未核对线上二进制。",
+    "sha256": [
+      "1e975cf16f2d6bcc4894b33da001787ecce6e83d3f58e7686c90a4c9d407f068"
+    ]
+  }
+]

@@ -85,7 +85,8 @@ public final class CallbackProbe {
                 .filter(f -> f.getName().contains("sableTickLock")).findFirst().orElseThrow();
             outer.setAccessible(true);
             var bridge = Class.forName("dev.ryanhcode.sable.physics.impl.rapier.Rapier3D");
-            if (SableStepChanges.isStepping(level) || Thread.holdsLock(bridge) || Thread.holdsLock(outer.get(null))
+            if (SableStepChanges.isStepping(level) || Thread.holdsLock(bridge)
+                    || ((java.util.concurrent.locks.ReentrantLock)outer.get(null)).isHeldByCurrentThread()
                     || !level.getServer().isSameThread()) {
                 throw new AssertionError("world effect requires the server thread after physics " + pos);
             }

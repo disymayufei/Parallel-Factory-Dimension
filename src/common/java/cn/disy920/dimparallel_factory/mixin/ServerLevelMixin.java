@@ -12,9 +12,13 @@
 package cn.disy920.dimparallel_factory.mixin;
 
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryExplosionWork;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.util.function.BooleanSupplier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProgressListener;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -25,6 +29,39 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(ServerLevel.class)
 public abstract class ServerLevelMixin {
+	@WrapMethod(method = "save")
+	private void dimparallel_factory$saveOnOwner(ProgressListener listener, boolean flush, boolean skip, Operation<Void> original) {
+		var level = (ServerLevel)(Object)this;
+		try (var scope = IndependentFactories.saving(level.getServer())) {
+			IndependentFactories.acquire(level);
+			original.call(listener, flush, skip);
+		}
+	}
+
+	@WrapMethod(method = "close")
+	private void dimparallel_factory$closeOnOwner(Operation<Void> original) {
+		var level = (ServerLevel)(Object)this;
+		try (var scope = IndependentFactories.saving(level.getServer())) {
+			IndependentFactories.acquire(level);
+			original.call();
+		}
+	}
+
+	@Inject(method = {"addNewPlayer", "addRespawnedPlayer", "addDuringTeleport", "removePlayerImmediately"}, at = @At("HEAD"))
+	private void dimparallel_factory$acquireForWorldChange(CallbackInfo ci) {
+		IndependentFactories.acquire((ServerLevel)(Object)this);
+	}
+
+	// Entity selectors and scheduled ticks can bypass getChunk and getEntity entirely.
+	// Acquire only the actual world being queried, before exposing its mutable getter.
+	@Inject(method = {"addFreshEntity", "addWithUUID", "getEntity", "setChunkForced",
+		"getEntities()Lnet/minecraft/world/level/entity/LevelEntityGetter;",
+		"getBlockTicks()Lnet/minecraft/world/ticks/LevelTicks;",
+		"getFluidTicks()Lnet/minecraft/world/ticks/LevelTicks;"}, at = @At("HEAD"))
+	private void dimparallel_factory$acquireForEntityOrTicket(CallbackInfoReturnable<?> ci) {
+		IndependentFactories.acquire((ServerLevel)(Object)this);
+	}
+
 	// ServerLevel 同时用该参数计算服务端爆炸并构造客户端数据包。
 	@ModifyVariable(method = "explode", at = @At("HEAD"), argsOnly = true, ordinal = 0)
 	private float dimparallel_factory$limitFactoryBlastRadius(float radius) {

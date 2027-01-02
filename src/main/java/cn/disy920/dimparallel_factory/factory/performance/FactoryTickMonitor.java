@@ -1,6 +1,9 @@
 package cn.disy920.dimparallel_factory.factory.performance;
 
+import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
+import cn.disy920.dimparallel_factory.factory.FactoryLevelData;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
 import cn.disy920.dimparallel_factory.factory.console.FactoryDisplayName;
 
@@ -39,12 +42,18 @@ public final class FactoryTickMonitor {
         }
 
         long finish(long now) { activeTime += now - start; previousEnd = now; return activeTime; }
+
+        long current(long now, long targetInterval) {
+            return start > previousEnd ? activeTime + now - start
+                : activeTime + Math.min(now - previousEnd, targetInterval);
+        }
     }
 
     public static void beginLevel(ServerLevel level) {
         if (isFactory(level)) {
             FactoryHeatControl.begin(level);
             STARTED.put(level, System.nanoTime());
+            cn.disy920.dimparallel_factory.core.BlockEntityProfile.beginLevel(level);
         }
     }
 
@@ -53,11 +62,37 @@ public final class FactoryTickMonitor {
         if (started == null) {
             return;
         }
-        long elapsed = System.nanoTime() - started;
+        long ended = System.nanoTime();
+        long elapsed = ended - started;
         if (elapsed >= 0) {
-            SAMPLES.computeIfAbsent(level, ignored -> new FactoryTickSamples(WINDOW)).record(elapsed);
-            COST_THIS_TICK.put(level, elapsed);
+            cn.disy920.dimparallel_factory.core.BlockEntityProfile.endLevel(level,elapsed);
+            if (level.getLevelData() instanceof FactoryLevelData data) {
+                var mode = mode(level);
+                long time = data.getGameTime();
+                IndependentFactories.publish(() -> {
+                    COST_THIS_TICK.put(level, elapsed);
+                    data.cadence().record(ended, time, mode);
+                });
+            } else {
+                IndependentFactories.publish(() -> COST_THIS_TICK.put(level, elapsed));
+            }
         }
+    }
+
+    private static FactoryCadence.Mode mode(ServerLevel level) {
+        if (IndependentFactories.independentWorker()) {
+            return level.players().isEmpty()
+                ? FactoryCadence.Mode.INDEPENDENT_EMPTY : FactoryCadence.Mode.INDEPENDENT_PLAYERS;
+        }
+        return DimensionTickCoordinator.isParallelThread() ? FactoryCadence.Mode.JOINED_WORKER : FactoryCadence.Mode.MAIN;
+    }
+
+    static void recordCost(ServerLevel level, long cost) {
+        SAMPLES.computeIfAbsent(level, ignored -> new FactoryTickSamples(WINDOW)).record(cost);
+    }
+
+    static void resetSamples(ServerLevel level) {
+        SAMPLES.remove(level);
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
@@ -85,32 +120,52 @@ public final class FactoryTickMonitor {
             return;
         }
         for (var level : server.getAllLevels()) {
-            Long cost = COST_THIS_TICK.remove(level);
-            if (cost == null) {
-                continue;
+            finishSample(level, now);
+        }
+    }
+
+    /** A late factory can run again before the next Post event. Consume the preceding sample once. */
+    public static void finishBeforeResuming(ServerLevel level) {
+        if (COST_THIS_TICK.containsKey(level)) {
+            var server = level.getServer();
+            var clock = CLOCKS.get(server);
+            if (clock != null) {
+                finishSample(level, clock.current(System.nanoTime(), server.tickRateManager().nanosecondsPerTick()));
             }
-            FactoryHeatControl.finish(level, now, cost, server.tickRateManager().runsNormally());
-            var streak = STREAKS.computeIfAbsent(level, ignored -> new FactoryPressureStreak());
-            if (!streak.due(server.getTickCount(), now, server.tickRateManager().runsNormally() ? cost : 0)) {
-                continue;
-            }
-            String id = level.dimension().location().toString();
-            var owner = service.ownerOf(id);
-            if (owner.isEmpty()) { streak.fulfilled(); continue; }
-            try {
-                var unlocked = service.unlockForPressure(id, candidate -> server.levelKeys().stream()
-                    .anyMatch(key -> key.location().toString().equals(candidate)));
-                streak.fulfilled();
-                if (unlocked.isPresent()) {
-                    var player = server.getPlayerList().getPlayer(owner.get());
-                    if (player != null) {
-                        deliverUnlocks(player);
-                    }
+        }
+    }
+
+    private static void finishSample(ServerLevel level, long now) {
+        Long cost = COST_THIS_TICK.remove(level);
+        if (cost == null) {
+            return;
+        }
+        var server = level.getServer();
+        var service = FactoryRuntime.require(server);
+        FactoryHeatControl.finish(level, now, cost, server.tickRateManager().runsNormally());
+        var streak = STREAKS.computeIfAbsent(level, ignored -> new FactoryPressureStreak());
+        long sample = server.tickRateManager().runsNormally() ? cost : 0;
+        boolean due = cn.disy920.dimparallel_factory.core.IndependentFactories.enabled()
+            ? streak.nextSample(now, sample) : streak.due(server.getTickCount(), now, sample);
+        if (!due) {
+            return;
+        }
+        String id = level.dimension().location().toString();
+        var owner = service.ownerOf(id);
+        if (owner.isEmpty()) { streak.fulfilled(); return; }
+        try {
+            var unlocked = service.unlockForPressure(id, candidate -> server.levelKeys().stream()
+                .anyMatch(key -> key.location().toString().equals(candidate)));
+            streak.fulfilled();
+            if (unlocked.isPresent()) {
+                var player = server.getPlayerList().getPlayer(owner.get());
+                if (player != null) {
+                    deliverUnlocks(player);
                 }
-            } catch (IOException e) {
-                streak.retryLater(now);
-                com.mojang.logging.LogUtils.getLogger().error("Could not save overload unlock for {}", id, e);
             }
+        } catch (IOException e) {
+            streak.retryLater(now);
+            com.mojang.logging.LogUtils.getLogger().error("Could not save overload unlock for {}", id, e);
         }
     }
 

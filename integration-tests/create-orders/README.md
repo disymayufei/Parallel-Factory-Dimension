@@ -2,6 +2,19 @@
 
 在一次性 NeoForge 1.21.1 专用服中运行。探针创建供货、下单、竞争下单三个工厂，初始供货箱只有一个可发出的铁锭。打包机和供货箱跨越两个区域文件。测试只监听 127.0.0.1 上系统分配的端口。
 
+## fix25 回归
+
+以下用例可以追加到命令行。使用新建的测试目录，保留自动生成的 .tick-test-only 文件。测试服会停机，不能把探针放进正常服务器。提供 --previous-mod 指向 fix24 时，排队测试会用 fix24 创建存档，再用新版本启动。
+
+* queue-full、queue-full-511、queue-full-0 分别恢复 512、511 和 0 笔旧单。首个场景还重启核对第二次启动无新增写入。三台供货器各保持 20 个待发包裹和一个手持包，旧请求器分布为 121、97、294 笔。两个新网络通过实际红石方块切换供电，玩家走 Create 下单包。
+* queue-unblock 只放出一个旧打包机的位置，要求仅最早 ID 取走两份泥土和两份沙砾。queue-burst 连续发出两组各八个脉冲，queue-offline 模拟旧来源维度离线。
+* queue-pressure-0 从空队列开始，三台繁忙设备每 20 tick 各收到一次真实红石信号，共 21 轮。每台限 16 笔。两个健康网络分别在第 80、480 tick 发出请求，另加一笔玩家单。第 540 tick 要求恰有 48 笔排队、5 笔打包，随后重启复核 53 个 ID 和实物。
+* queue-mixed 在旧单之外构造 8 笔 packing、1 笔 review、1 笔未知输入 checkpoint 和 64 笔见证维度未加载的 checkpoint。它会检查每笔的状态，正常停止、重启，再核对库存。此用例只写一次性合成世界。
+* fxnt-drawer-unload、fxnt-cross-drawer-unload、fxnt-direct-drawer-unload、fxnt-opaque-drawer-unload 分别为单箱控制器、跨区块双箱控制器、直连箱和未识别的漏斗。使用 --extra-mod 指定 FXNT Storage，装好相应前置。故障注入只在扫描未知容器时把无关区块 [-16, -15] 当成已卸载。检查实际包裹、余量、承诺、特效、检查点见证数、区块保存调用及同步次数。
+* fxnt-pair 同区块放两组真实控制器、打包机和仪表。要求两条回执、8 个见证、两次成功特效，只调用一次区块保存和一次同步。fxnt-remote-drawer-unload 将供货和仪表分放两个维度，要分别同步。fxnt-detach 在实际出包后立即拆掉控制器，必须保留包裹并转入待核对，不能发出成功特效。
+* gauge-isolation-parallel 在原生 Create 面板上检查两个维度工作线程真正并行。带 Fluid Logistics 时用 --fluid-logistics 并选择 gauge-isolation-coordinated，面板在首轮更新中被替换，检查两个新面板均在服务器线程执行。两者都要产出两个真实包裹，验证库存。压力测试和恢复测试的期限按游戏 tick 统计，若存储停顿需同时保留 JFR 和日志以区分超时和物品状态。
+* 日志里的 QUEUE_END 从第一轮脉冲计时，玩家请求安排在之后第 8 tick。FXNT_IO 的 chunkCalls 统计调用次数。若启用了 jdk.FileForce 录制，可单独编译 analysis/CountOrderForces.java，执行 java CountOrderForces <不含扩展名的录制文件名> 查看订单目录的文件和目录同步事件。
+
 使用 Java 21 和 Python 3。准备已安装的 NeoForge 专用服启动参数文件，其中依赖库和模块路径指向绝对路径。另准备一份 javac 参数文件，前三行依次为 `-proc:none`、`-cp` 和带引号的测试编译类路径。它应包含 NeoForge 开发类路径、Minecraft、Mixin 和 Create 所带的 Ponder、Registrate。指定的 Mod 和 Create JAR 会放到编译路径首位及每个测试服中。使用新的测试输出目录。
 
 ```text

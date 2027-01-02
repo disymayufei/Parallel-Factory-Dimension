@@ -9,7 +9,7 @@ import com.simibubi.create.content.logistics.packager.PackagingRequest;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour;
 import com.simibubi.create.content.logistics.packagerLink.LogisticallyLinkedBehaviour.RequestType;
 import com.simibubi.create.content.logistics.packagerLink.PackagerLinkBlockEntity;
-import java.util.ArrayDeque;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,7 +23,7 @@ public final class PackingInbox {
     private record Job(UUID network, PackagerLinkBlockEntity link, PackagerBlockEntity packager,
             Multimap<PackagerBlockEntity, PackagingRequest> plan, IdentifiedInventory excluded, RequestType type,
             CreateOrders.Source source, Consumer<Result> reply) {}
-    private static final Map<ServerLevel, ArrayDeque<Job>> queues = new ConcurrentHashMap<>();
+    private static final Map<ServerLevel, ConcurrentLinkedQueue<Job>> queues = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<Runnable> receipts = new ConcurrentLinkedQueue<>();
     private static final ThreadLocal<Boolean> draining = new ThreadLocal<>();
 
@@ -38,7 +38,7 @@ public final class PackingInbox {
         for (var behaviour : LogisticallyLinkedBehaviour.getAllPresent(network, true)) {
             if (behaviour.blockEntity instanceof PackagerLinkBlockEntity link && link.getLevel() == level && link.getPackager() == p) {
                 var source = CreateOrders.reservedSource(p);
-                queues.computeIfAbsent(level, key -> new ArrayDeque<>()).add(new Job(network, link, p, plan, excluded, type, source, reply));
+                queues.computeIfAbsent(level, key -> new ConcurrentLinkedQueue<>()).add(new Job(network, link, p, plan, excluded, type, source, reply));
                 return true;
             }
         }
@@ -46,7 +46,9 @@ public final class PackingInbox {
     }
 
     public static boolean draining() { return Boolean.TRUE.equals(draining.get()); }
-    public static void publishArrivals(Runnable work) { receipts.add(work); }
+    public static void publishArrivals(Runnable work) {
+        IndependentFactories.publishForPost(() -> receipts.add(work));
+    }
 
     static void drain(ServerLevel level) {
         var queue = queues.get(level);
@@ -91,15 +93,26 @@ public final class PackingInbox {
     }
 
     private static void complete(Job job, Result result) {
-        receipts.add(() -> job.reply.accept(result));
+        publishArrivals(() -> job.reply.accept(result));
     }
 
     static void collect() {
-        // A dimension which missed its level tick (e.g. unloaded) could not have touched the items.
-        for (var queue : queues.values()) {
-            while (!queue.isEmpty()) { complete(queue.remove(), new Result(new InventorySummary(), false, null)); }
-        }
-        queues.clear();
+        // A background supplier may have crossed a server tick, or be waiting for its next local tick.
+        queues.entrySet().removeIf(entry -> {
+            var level = entry.getKey();
+            if (IndependentFactories.busy(level)) {
+                return false;
+            }
+            var queue = entry.getValue();
+            if (!queue.isEmpty() && IndependentFactories.enabled()
+                    && level.getServer().getLevel(level.dimension()) == level && !FactoryHeatControl.blocksFreight(level)) {
+                return false;
+            }
+            while (!queue.isEmpty()) {
+                complete(queue.remove(), new Result(new InventorySummary(), false, null));
+            }
+            return true;
+        });
         applyReceipts();
     }
 

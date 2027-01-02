@@ -3,7 +3,7 @@ loaderVersion="[4,)"
 license="GPL-3.0-only"
 [[mods]]
 modId="dimparallel_factory"
-version="1.7.0-neoforge.46-orders.20"
+version="1.8.8-alpha.3"
 displayName="Parallel Factory Dimension"
 logoFile="dimparallel_factory-logo.png"
 logoBlur=false
@@ -26,4 +26,6 @@ config="dimparallel_factory.mixins.json"
 ["lithium:options"]
 "mixin.world.chunk_access" = false
 "mixin.world.inline_block_access" = false
+# Lithium 0.15.1 rejects chunk status transitions on dimension workers during ticket removal.
+"mixin.util.chunk_status_tracking" = false
 

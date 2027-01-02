@@ -13,6 +13,8 @@ package cn.disy920.dimparallel_factory;
 
 import cn.disy920.dimparallel_factory.config.DimParallelConfig;
 import cn.disy920.dimparallel_factory.core.DimensionTickCoordinator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
+import cn.disy920.dimparallel_factory.core.BlockEntityProfile;
 import cn.disy920.dimparallel_factory.core.CreateLogisticsRoutes;
 import cn.disy920.dimparallel_factory.core.SableStepChanges;
 import net.minecraft.server.level.ServerLevel;
@@ -28,6 +30,7 @@ import cn.disy920.dimparallel_factory.factory.travel.FactoryTravel;
 import cn.disy920.dimparallel_factory.factory.travel.SpacetimeGear;
 import cn.disy920.dimparallel_factory.freight.*;
 import cn.disy920.dimparallel_factory.item.BiomassCapsule;
+import cn.disy920.dimparallel_factory.item.NozzleDecorationRing;
 
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -79,6 +82,8 @@ public final class DimParallelMod {
     static { GENERATORS.register("factory", () -> FactoryChunkGenerator.CODEC); }
 
     public DimParallelMod(IEventBus modBus) {
+        var nozzleRing = ModList.get().isLoaded("createpropulsion")
+            ? ITEMS.register("nozzle_decoration_ring", NozzleDecorationRing::new) : null;
         ModIdentity.addLegacyAliases(ITEMS);
         ModIdentity.addLegacyAliases(BLOCKS);
         ModIdentity.addLegacyAliases(ENTITIES);
@@ -101,6 +106,9 @@ public final class DimParallelMod {
         ITEMS.register(modBus);
         modBus.addListener((net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent event) -> {
             if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
+                if (nozzleRing != null) {
+                    event.accept(nozzleRing.get());
+                }
                 event.accept(SPACETIME_GEAR.get());
                 event.accept(BIOMASS_CAPSULE.get());
                 event.accept(CREATIVE_SPACETIME_GEAR.get());
@@ -115,6 +123,7 @@ public final class DimParallelMod {
         NeoForge.EVENT_BUS.register(this);
         if (ModList.get().isLoaded("create")) {
             NeoForge.EVENT_BUS.register(new cn.disy920.dimparallel_factory.logistics.CreateOrders());
+            NeoForge.EVENT_BUS.register(new cn.disy920.dimparallel_factory.factory.permission.CreateWrenchProtection());
         }
         NeoForge.EVENT_BUS.register(new FactoryProtection());
         NeoForge.EVENT_BUS.register(BiomassCapsule.class);
@@ -127,6 +136,7 @@ public final class DimParallelMod {
     @SubscribeEvent
     public void onRegisterCommands(RegisterCommandsEvent event) {
         FactoryCommands.register(event.getDispatcher());
+        BlockEntityProfile.register(event.getDispatcher());
         FreightEvents.register(event.getDispatcher());
     }
 
@@ -154,7 +164,9 @@ public final class DimParallelMod {
             return;
         }
         try {
+            cn.disy920.dimparallel_factory.factory.FactoryPhysicsPolicy.start(event.getServer());
             FactoryRuntime.activate(event.getServer());
+            IndependentFactories.start(event.getServer());
         } catch (IOException e) {
             throw new IllegalStateException("Cannot safely restore factory dimensions", e);
         }
@@ -167,8 +179,14 @@ public final class DimParallelMod {
         }
     }
 
+    @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.HIGHEST)
+    public void onPhysicsSwitch(ServerTickEvent.Pre event) {
+        cn.disy920.dimparallel_factory.factory.FactoryPhysicsPolicy.applyPending(event.getServer());
+    }
+
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
+        BlockEntityProfile.finishTick(event.getServer());
         SableStepChanges.finishWorldEffects(event.getServer());
         if (!DimensionTickCoordinator.serverFeaturesEnabled()) {
             return;
@@ -185,8 +203,9 @@ public final class DimParallelMod {
         }
     }
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = net.neoforged.bus.api.EventPriority.HIGHEST)
     public void onServerStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) {
+        IndependentFactories.stop(event.getServer());
         if (DimensionTickCoordinator.serverFeaturesEnabled()) {
             FactoryRuntime.restoreClosingForStop(event.getServer());
         }
@@ -194,6 +213,8 @@ public final class DimParallelMod {
 
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
+        cn.disy920.dimparallel_factory.factory.FactoryPhysicsPolicy.stop(event.getServer());
+        BlockEntityProfile.clear(event.getServer());
         SableStepChanges.forgetServer(event.getServer());
         SpacetimeGear.clearTrips();
         FactoryTickMonitor.forgetServer(event.getServer());

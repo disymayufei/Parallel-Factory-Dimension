@@ -1,6 +1,5 @@
 package cn.disy920.dimparallel_factory.mixin;
 
-import cn.disy920.dimparallel_factory.core.LoadedChunkAccess;
 import cn.disy920.dimparallel_factory.core.SableStepChanges;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -25,7 +24,7 @@ abstract class SableCollisionCallbackMixin {
         target = "Lnet/minecraft/server/level/ServerLevel;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"))
     private BlockState dimparallel_factory$readCollisionState(ServerLevel level, BlockPos pos, Operation<BlockState> original) {
         if (!SableStepChanges.isStepping(level)) { return original.call(level, pos); }
-        var chunk = ((LoadedChunkAccess)level.getChunkSource()).dimparallel_factory$loadedChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        var chunk = SableStepChanges.loadedChunk(level, pos);
         return chunk == null ? Blocks.AIR.defaultBlockState() : chunk.getBlockState(pos);
     }
 
@@ -40,7 +39,7 @@ abstract class SableCollisionCallbackMixin {
             var hitPos = pos.immutable();
             var hitVelocity = new Vector3d(velocity);
             if (SableStepChanges.enqueueWorldEffect(level, () -> {
-                var chunk = ((LoadedChunkAccess)level.getChunkSource()).dimparallel_factory$loadedChunk(hitPos.getX() >> 4, hitPos.getZ() >> 4);
+                var chunk = SableStepChanges.loadedChunk(level, hitPos);
                 if (chunk != null && chunk.getBlockState(hitPos) == hitState) {
                     original.call(callback, level, hitPos, hitState, hitVelocity);
                 }

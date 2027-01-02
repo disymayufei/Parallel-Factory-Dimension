@@ -1,6 +1,8 @@
 package cn.disy920.dimparallel_factory.factory.travel;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryChunkGenerator;
+import cn.disy920.dimparallel_factory.core.IndependentFactories;
 import cn.disy920.dimparallel_factory.factory.FactoryRuntime;
 import cn.disy920.dimparallel_factory.factory.console.FactoryDisplayName;
 import cn.disy920.dimparallel_factory.factory.permission.FactoryAdmission;
@@ -50,6 +52,7 @@ public final class FactoryTravel {
     }
 
     static int enter(ServerPlayer player, ResourceLocation dimension, boolean creativeGear) {
+        IndependentFactories.acquire(player.serverLevel());
         try {
             return enterChecked(player, dimension, creativeGear && player.isCreative() && player.hasPermissions(2));
         } catch (IllegalStateException | IllegalArgumentException error) {
@@ -114,12 +117,14 @@ public final class FactoryTravel {
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         savePlayer(player);
-        player.sendSystemMessage(Component.literal("已进入" + FactoryDisplayName.playerName(server, owner.get()) + "的"
-            + FactoryDisplayName.suffixOrDefault(service.suffix(dimension.toString())) + "。"));
+        player.sendSystemMessage(Component.literal("已进入" + (PublicFactory.ID.equals(dimension.toString()) ? PublicFactory.NAME
+            : FactoryDisplayName.playerName(server, owner.get()) + "的"
+            + FactoryDisplayName.suffixOrDefault(service.suffix(dimension.toString()))) + "。"));
         return 1;
     }
 
     public static int leave(ServerPlayer player) {
+        IndependentFactories.acquire(player.serverLevel());
         if (!(player.serverLevel().getChunkSource().getGenerator() instanceof FactoryChunkGenerator)) {
             return fail(player, "你不在工厂维度。 ");
         }

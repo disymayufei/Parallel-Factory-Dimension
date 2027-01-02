@@ -2,6 +2,7 @@ package cn.disy920.dimparallel_factory.factory.console;
 
 import cn.disy920.dimparallel_factory.factory.FactoryChunkPins;
 import cn.disy920.dimparallel_factory.factory.performance.FactoryHeatSnapshot;
+import cn.disy920.dimparallel_factory.factory.performance.FactoryLoadReport;
 import cn.disy920.dimparallel_factory.factory.travel.GearTripStatus;
 import cn.disy920.dimparallel_factory.factory.vein.FactoryVeinMap;
 
@@ -19,6 +20,13 @@ public final class FactoryGuiNetwork {
     @SubscribeEvent
     public static void register(RegisterPayloadHandlersEvent event) {
         var admin = event.registrar("1").optional();
+        admin.playToServer(FactoryLoadReport.Request.TYPE,FactoryLoadReport.Request.CODEC,
+            (p,c) -> p.handle((net.minecraft.server.level.ServerPlayer)c.player()));
+        admin.playToClient(FactoryLoadReport.TYPE,FactoryLoadReport.CODEC,(p,c) -> {
+            if (FMLEnvironment.dist == Dist.CLIENT) {
+                cn.disy920.dimparallel_factory.client.FactoryLoadScreen.receive(p);
+            }
+        });
         admin.playToServer(AddPlayerFactory.TYPE, AddPlayerFactory.CODEC,
             (p,c) -> p.handle((net.minecraft.server.level.ServerPlayer)c.player()));
         admin.playToServer(FactoryChunkPins.Area.TYPE,FactoryChunkPins.Area.CODEC,

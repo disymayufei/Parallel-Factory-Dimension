@@ -427,6 +427,13 @@ public final class FactoryProtection {
             }
             return;
         }
+        if (FactoryWrenchPickup.isRemoval(event)) {
+            if (!permitted(level, event.getEntity(), "break_block")) {
+                event.setCanceled(true);
+                notifyDenied(event.getEntity(), "破坏方块");
+            }
+            return;
+        }
         if (!permitted(level, event.getEntity(), "place_block")) {
             event.setCanceled(true);
             notifyDenied(event.getEntity(), "放置方块");

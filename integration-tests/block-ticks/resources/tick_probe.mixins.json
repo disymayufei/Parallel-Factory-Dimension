@@ -1,0 +1,7 @@
+{
+    "required": true,
+    "package": "probe.hooks",
+    "compatibilityLevel": "JAVA_21",
+    "mixins": ["TickTimer", "BeaconRecipeCheck", "CreateTickCheck", "KineticProbe"],
+    "injectors": { "defaultRequire": 1 }
+}

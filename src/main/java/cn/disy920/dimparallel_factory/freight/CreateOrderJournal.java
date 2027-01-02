@@ -15,11 +15,18 @@ public final class CreateOrderJournal {
     private final Path archive;
     private long sequence;
     private final Map<String, UUID> activeGauges = new HashMap<>();
-    private final ArrayDeque<UUID> waiting = new ArrayDeque<>();
+    // Only fresh, ownerless redstone edges may wait briefly in memory before any extraction.
+    private final Map<UUID, Long> staged = new LinkedHashMap<>();
+    private final int stagingLimit;
     private final Map<UUID, Object> transitionLocks = new HashMap<>();
     private final Object inboxWriter = new Object();
 
     public CreateOrderJournal(Path directory) throws IOException {
+        this(directory, 16);
+    }
+
+    public CreateOrderJournal(Path directory, int stagingLimit) throws IOException {
+        this.stagingLimit = Math.clamp(stagingLimit, 0, 16);
         files = new FreightJournal(directory);
         archive = Files.createDirectories(directory.resolve("archive"));
         List<CompoundTag> restored = new ArrayList<>();
@@ -44,7 +51,12 @@ public final class CreateOrderJournal {
                 activeGauges.put(tag.getString("gauge"), id);
             }
             switch (tag.getString("state")) {
-                case "queued", "checkpoint" -> waiting.add(id);
+                case "queued" -> {
+                    if (tag.contains("gauge") || tag.contains("contents")) {
+                        transition(id, "review", "待处理订单含有异常的出包记录，请核对", null);
+                    }
+                }
+                case "checkpoint" -> { }
                 case "packing" -> transition(id, "review", "打包时服务中断，请核对库存和包裹", null);
                 case "short", "packed", "partial", "closed" -> archive(id);
                 case "review" -> { }
@@ -56,19 +68,62 @@ public final class CreateOrderJournal {
     private synchronized long nextSequence() { return ++sequence; }
 
     public UUID enqueue(CompoundTag data) throws IOException {
+        return enqueue(data, false, 0);
+    }
+
+    public UUID enqueuePulse(CompoundTag data, long tick) throws IOException {
+        if (!data.getBoolean("redstone") || data.contains("owner") || data.contains("gauge") || data.contains("contents")) {
+            throw new IllegalArgumentException("Only a new redstone pulse can be staged");
+        }
+        return enqueue(data, true, tick);
+    }
+
+    private UUID enqueue(CompoundTag data, boolean stage, long tick) throws IOException {
         UUID id = UUID.randomUUID();
         var entry = data.copy();
         entry.putUUID("id", id);
         entry.putLong("time", System.currentTimeMillis());
         entry.putLong("sequence", nextSequence());
         entry.putString("state", "queued");
+        if (stage) {
+            synchronized (this) {
+                if (staged.size() < stagingLimit) {
+                    staged.put(id, tick);
+                    orders.put(id, entry);
+                    return id;
+                }
+            }
+        }
         files.write(id, "order", entry);
         synchronized (this) { orders.put(id, entry); }
         if (entry.hasUUID("owner")) {
             synchronized (inboxWriter) { index(entry); }
         }
-        synchronized (this) { waiting.add(id); }
         return id;
+    }
+
+    /** Serialize expiry against packing. A late queued write must never replace a packing fence. */
+    public void persistPulses(long through) throws IOException {
+        List<UUID> expired;
+        synchronized (this) {
+            expired = staged.entrySet().stream().filter(e -> e.getValue() <= through).map(Map.Entry::getKey).toList();
+        }
+        for (UUID id : expired) {
+            Object lock;
+            synchronized (this) {
+                if (!staged.containsKey(id)) { continue; }
+                lock = transitionLocks.computeIfAbsent(id, ignored -> new Object());
+            }
+            synchronized (lock) {
+                CompoundTag entry;
+                synchronized (this) {
+                    if (!staged.containsKey(id)) { continue; }
+                    entry = orders.get(id);
+                }
+                files.write(id, "order", entry);
+                synchronized (this) { staged.remove(id); }
+            }
+        }
     }
 
     public UUID beginGauge(CompoundTag input) throws IOException {
@@ -141,16 +196,12 @@ public final class CreateOrderJournal {
         return orders.values().stream().filter(order -> "checkpoint".equals(order.getString("state")))
             .map(CompoundTag::copy).toList();
     }
-    public synchronized Set<UUID> waitingPlayerOrders() {
-        var ids = new HashSet<UUID>();
-        for (UUID id : waiting) {
-            if (!orders.get(id).contains("gauge")) { ids.add(id); }
-        }
-        return ids;
+    /** Recovery only. The server owns the live scheduler and never polls the disk writer. */
+    public synchronized List<CompoundTag> pendingOrders() {
+        return orders.values().stream()
+            .filter(o -> "queued".equals(o.getString("state")) || "checkpoint".equals(o.getString("state")))
+            .map(CompoundTag::copy).toList();
     }
-    public synchronized int queued() { return waiting.size(); }
-    public synchronized UUID poll() { return waiting.poll(); }
-    public synchronized void defer(UUID id) { waiting.add(id); }
     public synchronized CompoundTag get(UUID id) {
         var tag = orders.get(id);
         if (tag != null) { return tag.copy(); }
@@ -189,6 +240,14 @@ public final class CreateOrderJournal {
         synchronized (this) {
             var previous = orders.get(id);
             if (previous == null) { throw new IOException("Order already archived " + id); }
+            boolean valid = switch (previous.getString("state")) {
+                case "queued" -> next.equals("packing") || next.equals("short") || next.equals("review");
+                case "packing" -> next.equals("checkpoint") || next.equals("review") || FINAL.contains(next);
+                case "checkpoint" -> next.equals("packed") || next.equals("partial") || next.equals("review");
+                case "review" -> next.equals("closed");
+                default -> false;
+            };
+            if (!valid) { throw new IOException("Invalid order transition " + previous.getString("state") + " -> " + next); }
             entry = previous.copy();
         }
         entry.putString("state", next);
@@ -197,6 +256,7 @@ public final class CreateOrderJournal {
             entry.put("contents", counts);
         }
         files.write(id, "order", entry);
+        synchronized (this) { staged.remove(id); }
         if (FINAL.contains(next)) { archive(id); }
         synchronized (this) {
             if (FINAL.contains(next)) { transitionLocks.remove(id); }

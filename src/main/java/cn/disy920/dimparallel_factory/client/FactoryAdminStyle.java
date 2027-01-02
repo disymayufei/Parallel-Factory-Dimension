@@ -11,7 +11,7 @@ final class FactoryAdminStyle {
 
     static boolean active() {
         var screen = Minecraft.getInstance().screen;
-        if (screen instanceof CreativeGearScreen) {
+        if (screen instanceof CreativeGearScreen || screen instanceof FactoryLoadScreen load && load.admin) {
             return true;
         }
         var parent = FactoryGuiClient.consoleParent(screen);

@@ -1,5 +1,6 @@
 package cn.disy920.dimparallel_factory.factory.permission;
 
+import cn.disy920.dimparallel_factory.factory.PublicFactory;
 import cn.disy920.dimparallel_factory.factory.FactoryRegistry;
 
 import java.util.UUID;
@@ -13,6 +14,9 @@ public final class FactoryAccess {
                                  @Nullable UUID actor, String permission, boolean operatorBypass) {
         if (!factoryDimension) {
             return true;
+        }
+        if (PublicFactory.ID.equals(dimension) && ("sable_gizmo".equals(permission) || "sable_punch".equals(permission))) {
+            return false;
         }
         if (operatorBypass) {
             return true;

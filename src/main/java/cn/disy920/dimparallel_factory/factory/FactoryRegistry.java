@@ -32,6 +32,10 @@ public final class FactoryRegistry {
     }
 
     private void registerSlot(String dimension, UUID owner, int slot) {
+        if (PublicFactory.ID.equals(dimension) != PublicFactory.OWNER.equals(owner)
+                || (PublicFactory.OWNER.equals(owner) && slot != 1)) {
+            throw new IllegalArgumentException("公共工厂使用保留的维度和所有者。");
+        }
         Objects.requireNonNull(dimension);
         Objects.requireNonNull(owner);
         if (dimension.isBlank() || factories.containsKey(dimension) || slot < 1 || slot > MAX_FACTORIES) {
@@ -143,6 +147,9 @@ public final class FactoryRegistry {
     synchronized Set<Integer> chunkPins(String id) { return requireFactory(id).chunkPins; }
 
     synchronized void setPin(String id, UUID actor, int cell, boolean add, int limit) {
+        if (add && PublicFactory.ID.equals(id)) {
+            throw new IllegalArgumentException(PublicFactory.NO_FORCE);
+        }
         var factory = managed(id, actor);
         if (cell < 0 || cell >= 256) {
             throw new IllegalArgumentException("区块超出工厂边界");
@@ -170,6 +177,9 @@ public final class FactoryRegistry {
     }
 
     public synchronized void rename(String dimension, UUID actor, String suffix) {
+        if (PublicFactory.ID.equals(dimension) && !PublicFactory.OWNER.equals(actor)) {
+            throw new IllegalArgumentException("公共工厂的名称固定。");
+        }
         var factory = managed(dimension, actor);
         if (suffix.length() > 64 || suffix.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0xa7)) {
             throw new IllegalArgumentException("名称最多 64 个字符，请使用普通文字");
@@ -178,6 +188,9 @@ public final class FactoryRegistry {
     }
 
     public synchronized void invite(String dimension, UUID actor, UUID invitee) {
+        if (PublicFactory.ID.equals(dimension)) {
+            throw new IllegalArgumentException("公共工厂无需邀请，请直接设置权限。");
+        }
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         Objects.requireNonNull(invitee);
@@ -246,6 +259,9 @@ public final class FactoryRegistry {
     }
 
     public synchronized void revoke(String dimension, UUID actor, UUID player) {
+        if (PublicFactory.ID.equals(dimension)) {
+            throw new IllegalArgumentException("公共工厂无需邀请，请直接设置权限。");
+        }
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         if (factory.owner.equals(Objects.requireNonNull(player))) {
@@ -312,7 +328,7 @@ public final class FactoryRegistry {
             throw new IllegalArgumentException("Unknown public permission");
         }
         Boolean value = factory.publicPermissions.get(permission);
-        return value == null ? new PermissionDecision(FactoryPermissions.defaultPublic(permission), PermissionSource.DEFAULT)
+        return value == null ? new PermissionDecision(PublicFactory.defaultRule(factory.owner, permission), PermissionSource.DEFAULT)
             : new PermissionDecision(value, PermissionSource.PUBLIC);
     }
 
@@ -342,13 +358,13 @@ public final class FactoryRegistry {
             return new PermissionDecision(true, PermissionSource.MEMBER);
         }
         Boolean publicValue = factory.publicPermissions.get(permission);
-        return publicValue == null ? new PermissionDecision(FactoryPermissions.defaultPublic(permission), PermissionSource.DEFAULT)
+        return publicValue == null ? new PermissionDecision(PublicFactory.defaultRule(factory.owner, permission), PermissionSource.DEFAULT)
             : new PermissionDecision(publicValue, PermissionSource.PUBLIC);
     }
 
     public synchronized boolean allowsPublic(String dimension, String permission) {
         Factory factory = factories.get(dimension);
-        return factory == null || factory.publicPermissions.getOrDefault(permission, FactoryPermissions.defaultPublic(permission));
+        return factory == null || factory.publicPermissions.getOrDefault(permission, PublicFactory.defaultRule(factory.owner, permission));
     }
 
     /** 假玩家可以使用明确授予其 UUID 的权限，但不会继承工厂主或成员的权限。 */
@@ -359,10 +375,11 @@ public final class FactoryRegistry {
         }
         Boolean explicit = factory.grants.getOrDefault(player, Map.of()).get(permission);
         return explicit != null ? explicit
-            : factory.publicPermissions.getOrDefault(permission, FactoryPermissions.defaultPublic(permission));
+            : factory.publicPermissions.getOrDefault(permission, PublicFactory.defaultRule(factory.owner, permission));
     }
 
     public synchronized void setPermission(String dimension, UUID actor, UUID player, String permission, boolean allowed) {
+        PublicFactory.checkRule(dimension, actor, permission);
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         Objects.requireNonNull(player);
@@ -372,7 +389,9 @@ public final class FactoryRegistry {
         }
         Map<String, Boolean> grants = factory.grants.computeIfAbsent(player, unused -> new HashMap<>());
         if (permission.equals("trusted") || permission.equals("all")) {
-            FactoryPermissions.individualPlayerPermissions().forEach(name -> grants.put(name, allowed));
+            FactoryPermissions.individualPlayerPermissions().stream()
+                .filter(name -> !PublicFactory.ID.equals(dimension) || !PublicFactory.fixed(name))
+                .forEach(name -> grants.put(name, allowed));
             if (permission.equals("all")) {
                 grants.put("admin", allowed);
             }
@@ -382,6 +401,7 @@ public final class FactoryRegistry {
     }
 
     public synchronized void clearPermission(String dimension, UUID actor, UUID player, String permission) {
+        PublicFactory.checkRule(dimension, actor, permission);
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         Map<String, Boolean> grants = factory.grants.get(player);
@@ -402,6 +422,7 @@ public final class FactoryRegistry {
     }
 
     public synchronized void setPublicPermission(String dimension, UUID actor, String permission, boolean allowed) {
+        PublicFactory.checkRule(dimension, actor, permission);
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         Objects.requireNonNull(permission);
@@ -412,6 +433,7 @@ public final class FactoryRegistry {
     }
 
     public synchronized void clearPublicPermission(String dimension, UUID actor, String permission) {
+        PublicFactory.checkRule(dimension, actor, permission);
         Factory factory = requireFactory(dimension);
         requireManager(factory, actor);
         if (!FactoryPermissions.environmentPermissions().contains(permission)) {
@@ -720,6 +742,7 @@ public final class FactoryRegistry {
     }
 
     public synchronized void setGroupRule(String dimension, UUID actor, String name, String permission, @Nullable Boolean allowed) {
+        PublicFactory.checkRule(dimension, actor, permission);
         var g = group(dimension, actor, name);
         if (!FactoryPermissions.individualPlayerPermissions().contains(permission)) {
             throw new IllegalArgumentException("请选择玩家操作权限");

@@ -24,6 +24,9 @@ args = parser.parse_args()
 if not args.cases:
     args.cases = [*default_cases, 'pulse-iron-factory', 'pulse-iron-cross', 'pulse-parcel-factory', 'pulse-iron-busy']
     if args.fluid_logistics:
+        # Fluid Logistics replaces the native panel on the first tick. Verify that the
+        # replacement runs on the coordinator instead of demanding native parallelism.
+        args.cases[args.cases.index('gauge-isolation-parallel')] = 'gauge-isolation-coordinated'
         args.cases.extend(['pulse-water-factory', 'pulse-water-cross'])
 if 'controller-fluid-stock' in args.cases and not args.fluid_logistics:
     parser.error('controller-fluid-stock requires --fluid-logistics')
@@ -36,7 +39,7 @@ work.mkdir(parents=True,exist_ok=True)
 def run_server(game, mode, cut='', expect=''):
     logfile=game/('test-'+mode+'-'+cut+'-'+str(time.time_ns())+'.log')
     cmd=[str(args.java/'java'),'-XX:ActiveProcessorCount=4','-Xmx1100M','-Dfile.encoding=UTF-8',
-         '-Dprobe.twoOnly='+str(all(case.startswith('ab-stock-') for case in args.cases)).lower(),
+         '-Dprobe.local=disposable','-Dprobe.twoOnly='+str(all(case.startswith('ab-stock-') for case in args.cases)).lower(),
          '-Dprobe.torn='+str(game.name.startswith('torn')).lower(),'-Dprobe.mode='+mode,'-Dprobe.cut='+cut,'-Dprobe.expect='+expect,'@run.args','nogui']
     with logfile.open('wb') as log:
         p = subprocess.Popen(cmd,cwd=game,stdout=log,stderr=subprocess.STDOUT)
@@ -98,17 +101,38 @@ def seed():
         if 'controller-fluid-stock' in args.cases:
             metadata += '[[mods]]\nmodId="fluidstockprobe"\nversion="1"\ndisplayName="Fluid stock probe"\n'
         z.writestr('META-INF/neoforge.mods.toml', metadata)
-        z.writestr('probe.json',json.dumps(dict(required=True,package='probe.fault',compatibilityLevel='JAVA_21',mixins=['JournalCut','SlowFlush','PackingCut','GaugeOverlap','InboxProbe','OnlineProbe','StockDisplayProbe'] + (['ControllerThreadProbe'] if args.controller else []),injectors=dict(defaultRequire=1))))
+        z.writestr('probe.json',json.dumps(dict(required=True,package='probe.fault',compatibilityLevel='JAVA_21',mixins=['JournalCut','SlowFlush','PackingCut','GaugeOverlap','GaugeEffect','InboxProbe','OnlineProbe','StockDisplayProbe'] + (['ControllerThreadProbe'] if args.controller else []),injectors=dict(defaultRequire=1))))
         for f in classes.rglob('*.class'):
             z.write(f,f.relative_to(classes))
     shutil.copy2(args.launch,game/'run.args')
     (game/'eula.txt').write_text('eula=true\n')
     (game/'server.properties').write_text('online-mode=false\nserver-ip=127.0.0.1\nserver-port=0\nview-distance=2\nsimulation-distance=2\nlevel-type=minecraft:flat\n')
     (game/'config').mkdir()
+    (game/'.tick-test-only').touch()
     (game/'config'/'dimparallel_factory.properties').write_text('enabled=true\nmaxThreads=4\n')
     run_server(game,'seed')
 def case(name):
     game=work/name
+    if name.startswith(('queue-','fxnt-')):
+        # These cases build their own stock networks and must start with a fresh world.
+        shutil.copytree(work/'seed', game, ignore=shutil.ignore_patterns('world','logs','crash-reports'))
+        if name.startswith('fxnt-'):
+            run_server(game, name)
+            return
+        suffix = next((s for s in ('-mixed','-offline','-0','-511') if name.endswith(s)), '')
+        if args.previous_mod:
+            (game/'mods'/args.mod.name).unlink()
+            shutil.copy2(args.previous_mod, game/'mods')
+        run_server(game, 'queue-seed'+suffix)
+        if args.previous_mod:
+            (game/'mods'/args.previous_mod.name).unlink()
+            shutil.copy2(args.mod, game/'mods')
+        run_server(game, name)
+        if name == 'queue-pressure-0':
+            run_server(game, 'queue-verify-pressure-0')
+        elif name in ('queue-full', 'queue-mixed'):
+            run_server(game, 'queue-verify'+suffix)
+        return
     shutil.copytree(work/'seed',game)
     if '-owner' in name:
         (game/'config'/'dimparallel_factory.properties').write_text('enabled=true\nmaxThreads=1\n')
